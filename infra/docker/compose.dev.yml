@@ -80,12 +80,12 @@ services:
       - -ec
       - |
         if [ "${PHPMYADMIN_ALLOW_NO_PASSWORD:-false}" = "true" ]; then
-          cat > /etc/phpmyadmin/conf.d/99-auth-mode.php <<EOF
+          mkdir -p /etc/phpmyadmin/conf.d
+          cat > /etc/phpmyadmin/conf.d/99-auth-mode.php <<'EOF'
         <?php
-        $$i = 1;
-        $$cfg['Servers'][$$i]['auth_type'] = 'config';
-        $$cfg['Servers'][$$i]['user'] = '${MYSQL_USER:-usdtx}';
-        $$cfg['Servers'][$$i]['password'] = '${MYSQL_PASSWORD:-usdtx}';
+        $$cfg['Servers'][1]['auth_type'] = 'config';
+        $$cfg['Servers'][1]['user'] = getenv('MYSQL_USER') ?: 'usdtx';
+        $$cfg['Servers'][1]['password'] = getenv('MYSQL_PASSWORD') ?: 'usdtx';
         EOF
         fi
         exec /docker-entrypoint.sh apache2-foreground
@@ -101,6 +101,12 @@ services:
       PMA_PMADB: phpmyadmin
       PMA_CONTROLUSER: pma
       PMA_CONTROLPASS: ${PMA_CONTROLPASS:-pma_pass}
+      PMA_VERBOSE: ${PMA_VERBOSE:-}
+      PMA_SSL: ${PMA_SSL:-}
+      PMA_SSL_VERIFY: ${PMA_SSL_VERIFY:-}
+      PMA_SSL_CA: ${PMA_SSL_CA:-}
+      PMA_SSL_KEY: ${PMA_SSL_KEY:-}
+      PMA_SSL_CERT: ${PMA_SSL_CERT:-}
       PHPMYADMIN_ALLOW_NO_PASSWORD: ${PHPMYADMIN_ALLOW_NO_PASSWORD:-false}
       PMA_ALLOW_NO_PASSWORD: ${PHPMYADMIN_ALLOW_NO_PASSWORD:-false}
     depends_on:

@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 
 COMPOSE_FILE := infra/docker/compose.dev.yml
-DOCKER_COMPOSE := docker compose -f $(COMPOSE_FILE)
+DOCKER_COMPOSE := docker compose --env-file .env -f $(COMPOSE_FILE)
 PROJECT_NAME ?= $(shell awk -F= '/^PROJECT_NAME=/{print $$2}' .env 2>/dev/null | tail -n1)
 PROJECT_NAME := $(if $(PROJECT_NAME),$(PROJECT_NAME),usdtx)
 

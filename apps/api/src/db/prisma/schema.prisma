@@ -8,52 +8,42 @@ generator client {
   provider = "prisma-client-js"
 }
 
-/// Администраторы системы с доступом в админ-панель.
-model Admin {
-  /// Уникальный идентификатор администратора.
+/// Пользователи приложения.
+model User {
+  /// Уникальный идентификатор пользователя.
   id Int @id @default(autoincrement())
 
   /// Email для входа. Должен быть уникальным.
   email String @unique
 
-  /// Хэш пароля (например, bcrypt/argon2), не хранить пароль в открытом виде.
-  passwordHash String
+  /// Пароль пользователя (рекомендуется хранить в виде хэша).
+  password String
 
-  /// Отображаемое имя администратора.
-  name String
+  @@map("users")
+}
 
-  /// Роль администратора: супер-админ, менеджер или оператор.
-  role AdminRole
+/// Кошельки Solana.
+model Wallet {
+  /// Уникальный идентификатор кошелька.
+  id Int @id @default(autoincrement())
 
-  /// Статус аккаунта: активен или неактивен.
-  status AdminStatus @default(ACTIVE)
+  /// Публичный ключ Solana-кошелька.
+  pubkey String @unique
+
+  /// Приватный ключ в зашифрованном виде (Fernet).
+  encryptedPrivatekey String @map("encrypted_privatekey") @db.Text
+
+  /// Признак, что кошелек пустой по SOL.
+  emptySol Boolean @default(true) @map("empty_sol")
+
+  /// Признак, что кошелек пустой по токенам.
+  emptyToken Boolean @default(true) @map("empty_token")
 
   /// Дата и время создания записи.
-  createdAt DateTime @default(now())
+  createdAt DateTime @default(now()) @map("created_at")
 
   /// Дата и время последнего обновления записи.
-  updatedAt DateTime @updatedAt
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-  @@map("admins")
-}
-
-/// Роли администраторов.
-enum AdminRole {
-  /// Полный доступ ко всем функциям.
-  SUPERADMIN
-
-  /// Управление бизнес-процессами и сотрудниками.
-  MANAGER
-
-  /// Операционная работа в рамках ограниченных прав.
-  OPERATOR
-}
-
-/// Статус аккаунта администратора.
-enum AdminStatus {
-  /// Активный аккаунт.
-  ACTIVE
-
-  /// Неактивный аккаунт.
-  INACTIVE
+  @@map("wallets")
 }
