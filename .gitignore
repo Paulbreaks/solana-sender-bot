@@ -1,0 +1,9 @@
+node_modules
+.pnpm-store
+.turbo
+.DS_Store
+.env
+*.log
+dist
+build
+coverage

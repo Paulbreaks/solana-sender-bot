@@ -1,0 +1,2 @@
+# Cron schedules for worker (one per line)
+*/1 * * * *

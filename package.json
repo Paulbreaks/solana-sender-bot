@@ -1,0 +1,15 @@
+{
+  "name": "usdtx",
+  "private": true,
+  "packageManager": "pnpm@9.12.3",
+  "scripts": {
+    "dev": "turbo run dev --parallel",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "format": "turbo run format",
+    "template:init": "bash ./scripts/init-template.sh"
+  },
+  "devDependencies": {
+    "turbo": "^2.4.0"
+  }
+}

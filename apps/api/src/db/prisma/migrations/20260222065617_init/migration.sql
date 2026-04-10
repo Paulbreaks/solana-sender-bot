@@ -1,0 +1,2 @@
+-- Intentionally empty initial migration.
+-- Base schema has no application tables yet.

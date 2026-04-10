@@ -1,0 +1,112 @@
+name: ${PROJECT_NAME:-usdtx}
+services:
+  mysql:
+    image: mysql:8.4
+    ports:
+      - "${MYSQL_EXTERNAL_PORT:-43306}:3306"
+    env_file:
+      - ../../.env
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./mysql:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-usdtx_root}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ../..
+      dockerfile: apps/api/Dockerfile
+    ports:
+      - "${API_PORT:-38127}:${PORT:-38127}"
+    env_file:
+      - ../../.env
+    environment:
+      CHOKIDAR_USEPOLLING: "1"
+      CI: "true"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    working_dir: /app
+    command: sh -c "./scripts/ensure-deps.sh && pnpm --filter @${PROJECT_NAME:-usdtx}/api db:gen && pnpm --filter @${PROJECT_NAME:-usdtx}/api dev"
+    volumes:
+      - ../..:/app
+      - root_node_modules:/app/node_modules
+      - pnpm_store:/root/.pnpm-store
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: apps/api/Dockerfile
+    env_file:
+      - ../../.env
+    environment:
+      CHOKIDAR_USEPOLLING: "1"
+      CI: "true"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    working_dir: /app
+    command: sh -c "./scripts/ensure-deps.sh && pnpm --filter @${PROJECT_NAME:-usdtx}/api worker:dev"
+    volumes:
+      - ../..:/app
+      - root_node_modules:/app/node_modules
+      - pnpm_store:/root/.pnpm-store
+
+  web:
+    build:
+      context: ../..
+      dockerfile: apps/web/Dockerfile
+    ports:
+      - "${WEB_PORT:-45179}:${WEB_PORT:-45179}"
+    env_file:
+      - ../../.env
+    environment:
+      CHOKIDAR_USEPOLLING: "1"
+      CI: "true"
+    working_dir: /app
+    command: sh -c "./scripts/ensure-deps.sh && pnpm --filter @${PROJECT_NAME:-usdtx}/web dev -- --host 0.0.0.0 --port ${WEB_PORT:-45179}"
+    volumes:
+      - ../..:/app
+      - root_node_modules:/app/node_modules
+      - pnpm_store:/root/.pnpm-store
+
+  phpmyadmin:
+    image: phpmyadmin:latest
+    command:
+      - sh
+      - -ec
+      - |
+        if [ "${PHPMYADMIN_ALLOW_NO_PASSWORD:-false}" = "true" ]; then
+          cat > /etc/phpmyadmin/conf.d/99-auth-mode.php <<EOF
+        <?php
+        $$i = 1;
+        $$cfg['Servers'][$$i]['auth_type'] = 'config';
+        $$cfg['Servers'][$$i]['user'] = '${MYSQL_USER:-usdtx}';
+        $$cfg['Servers'][$$i]['password'] = '${MYSQL_PASSWORD:-usdtx}';
+        EOF
+        fi
+        exec /docker-entrypoint.sh apache2-foreground
+    ports:
+      - "${PHPMYADMIN_PORT:-48086}:80"
+    env_file:
+      - ../../.env
+    environment:
+      PMA_HOST: mysql
+      PMA_PORT: 3306
+      PMA_USER: ${MYSQL_USER:-usdtx}
+      PMA_PASSWORD: ${MYSQL_PASSWORD:-usdtx}
+      PMA_PMADB: phpmyadmin
+      PMA_CONTROLUSER: pma
+      PMA_CONTROLPASS: ${PMA_CONTROLPASS:-pma_pass}
+      PHPMYADMIN_ALLOW_NO_PASSWORD: ${PHPMYADMIN_ALLOW_NO_PASSWORD:-false}
+      PMA_ALLOW_NO_PASSWORD: ${PHPMYADMIN_ALLOW_NO_PASSWORD:-false}
+    depends_on:
+      - mysql
+
+volumes:
+  mysql_data:
+  root_node_modules:
+  pnpm_store:

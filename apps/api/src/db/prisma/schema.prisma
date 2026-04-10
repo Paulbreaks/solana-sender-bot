@@ -1,0 +1,59 @@
+datasource db {
+  provider          = "mysql"
+  url               = env("DATABASE_URL")
+  shadowDatabaseUrl = env("SHADOW_DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+/// Администраторы системы с доступом в админ-панель.
+model Admin {
+  /// Уникальный идентификатор администратора.
+  id Int @id @default(autoincrement())
+
+  /// Email для входа. Должен быть уникальным.
+  email String @unique
+
+  /// Хэш пароля (например, bcrypt/argon2), не хранить пароль в открытом виде.
+  passwordHash String
+
+  /// Отображаемое имя администратора.
+  name String
+
+  /// Роль администратора: супер-админ, менеджер или оператор.
+  role AdminRole
+
+  /// Статус аккаунта: активен или неактивен.
+  status AdminStatus @default(ACTIVE)
+
+  /// Дата и время создания записи.
+  createdAt DateTime @default(now())
+
+  /// Дата и время последнего обновления записи.
+  updatedAt DateTime @updatedAt
+
+  @@map("admins")
+}
+
+/// Роли администраторов.
+enum AdminRole {
+  /// Полный доступ ко всем функциям.
+  SUPERADMIN
+
+  /// Управление бизнес-процессами и сотрудниками.
+  MANAGER
+
+  /// Операционная работа в рамках ограниченных прав.
+  OPERATOR
+}
+
+/// Статус аккаунта администратора.
+enum AdminStatus {
+  /// Активный аккаунт.
+  ACTIVE
+
+  /// Неактивный аккаунт.
+  INACTIVE
+}
