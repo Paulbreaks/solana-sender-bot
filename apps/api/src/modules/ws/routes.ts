@@ -34,7 +34,7 @@ export default async function wsRoutes(app: FastifyInstance) {
       JSON.stringify({ type: "welcome", endpoint: "echo" })
     );
 
-    connection.socket.on("message", (message) => {
+    connection.socket.on("message", (message: unknown) => {
       const parsed = parseMessage(message);
       if (parsed.type === "ping") {
         connection.socket.send(JSON.stringify({ type: "pong" }));
@@ -54,7 +54,7 @@ export default async function wsRoutes(app: FastifyInstance) {
 
   app.get("/ping", { websocket: true }, (connection) => {
     connection.socket.send(JSON.stringify({ type: "pong" }));
-    connection.socket.on("message", (message) => {
+    connection.socket.on("message", (message: unknown) => {
       const parsed = parseMessage(message);
       if (parsed.type === "ping") {
         connection.socket.send(JSON.stringify({ type: "pong" }));

@@ -43,7 +43,7 @@ model Wallet {
   createdAt DateTime @default(now()) @map("created_at")
 
   /// Дата и время последнего обновления записи.
-  updatedAt DateTime @updatedAt @map("updated_at")
+  updatedAt DateTime? @map("updated_at")
 
   @@map("wallets")
 }
