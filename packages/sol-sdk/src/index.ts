@@ -83,18 +83,31 @@ async function mapTransferError(
   const message = extractErrorText(error).toLowerCase();
   const logs = (await extractErrorLogs(error, connection)).join("\n").toLowerCase();
   const all = `${message}\n${logs}`;
+  const hasInsufficientSolSignal =
+    all.includes("insufficient lamports") ||
+    all.includes("transfer: insufficient lamports") ||
+    all.includes("attempt to debit an account but found no record of a prior credit") ||
+    all.includes("insufficient funds");
 
   if (operation === "sol") {
-    if (
-      all.includes("insufficient lamports") ||
-      all.includes("attempt to debit an account but found no record of a prior credit") ||
-      all.includes("insufficient funds")
-    ) {
+    if (hasInsufficientSolSignal) {
       return new SdkTransferError("INSUFFICIENT_SOL_BALANCE", "Insufficient SOL balance");
     }
   }
 
   if (operation === "token") {
+    if (hasInsufficientSolSignal && all.includes("program 11111111111111111111111111111111")) {
+      return new SdkTransferError("INSUFFICIENT_SOL_BALANCE", "Insufficient SOL balance");
+    }
+
+    if (hasInsufficientSolSignal && all.includes("associated token")) {
+      return new SdkTransferError("INSUFFICIENT_SOL_BALANCE", "Insufficient SOL balance");
+    }
+
+    if (hasInsufficientSolSignal && all.includes("atokengp")) {
+      return new SdkTransferError("INSUFFICIENT_SOL_BALANCE", "Insufficient SOL balance");
+    }
+
     if (
       all.includes("instruction: transferchecked") && all.includes("insufficient funds")
     ) {

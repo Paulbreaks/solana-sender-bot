@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { BrowserRouter, NavLink, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -76,14 +76,34 @@ type TransferResponse = {
 
 type WalletFilter = "working" | "new" | "no-sol" | "no-token";
 
+type LogItem = {
+  id: number;
+  amount: string;
+  txid: string;
+  createdAt: string;
+};
+
+type LogsResponse = {
+  items: LogItem[];
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+};
+
 const USER_STORAGE_KEY = "usdtx_user";
-const PAGE_SIZE = 100;
+const PAGE_SIZE = 50;
 const API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ??
   `${window.location.protocol}//${window.location.hostname}:38127`;
 
 function apiUrl(path: string): string {
   return `${API_BASE}${path}`;
+}
+
+function wsUrl(path: string): string {
+  const base = API_BASE.replace(/^http:/, "ws:").replace(/^https:/, "wss:");
+  return `${base}${path}`;
 }
 
 function formatDate(value: string | null): string {
@@ -98,11 +118,43 @@ function formatDate(value: string | null): string {
   return `${day}/${month}/${year}, ${hours}:${minutes}`;
 }
 
+function buildPageItems(current: number, total: number): Array<number | "dots"> {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, index) => index + 1);
+  }
+
+  const pages = new Set<number>([1, total, current - 1, current, current + 1]);
+  if (current <= 3) {
+    pages.add(2);
+    pages.add(3);
+  }
+  if (current >= total - 2) {
+    pages.add(total - 1);
+    pages.add(total - 2);
+  }
+
+  const sorted = Array.from(pages).filter((page) => page >= 1 && page <= total).sort((a, b) => a - b);
+  const result: Array<number | "dots"> = [];
+
+  for (let i = 0; i < sorted.length; i += 1) {
+    const page = sorted[i];
+    const prev = sorted[i - 1];
+    if (i > 0 && prev !== undefined && page - prev > 1) {
+      result.push("dots");
+    }
+    result.push(page);
+  }
+
+  return result;
+}
+
 function WalletsPage({
   title,
   filter,
   subtitle,
   showGenerateButton = false,
+  showBotToggle = false,
+  showCountInTitle = false,
   compactView = false,
   showRefresh = true,
   alignCenter = false,
@@ -113,6 +165,8 @@ function WalletsPage({
   filter: WalletFilter;
   subtitle?: string;
   showGenerateButton?: boolean;
+  showBotToggle?: boolean;
+  showCountInTitle?: boolean;
   compactView?: boolean;
   showRefresh?: boolean;
   alignCenter?: boolean;
@@ -172,7 +226,7 @@ function WalletsPage({
   }, [filter]);
 
   useEffect(() => {
-    if (!showGenerateButton) return;
+    if (!showBotToggle) return;
 
     const loadBotStatus = async () => {
       setBotError(null);
@@ -189,7 +243,7 @@ function WalletsPage({
     };
 
     void loadBotStatus();
-  }, [showGenerateButton]);
+  }, [showBotToggle]);
 
   const updateBotStatus = async (checked: boolean) => {
     setBotSaving(true);
@@ -227,6 +281,7 @@ function WalletsPage({
 
   const totalPages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
+  const cardTitle = showCountInTitle ? `${title} (${items.length})` : title;
   const pagedItems = useMemo(() => {
     const start = (safePage - 1) * PAGE_SIZE;
     return items.slice(start, start + PAGE_SIZE);
@@ -253,6 +308,7 @@ function WalletsPage({
       setIsGenerateOpen(false);
       setGenerateCount("100");
       setPage(1);
+      await load();
       navigate("/new-wallets");
     } catch {
       setGenerateError("Не удалось создать кошельки");
@@ -385,7 +441,7 @@ function WalletsPage({
       <CardHeader className="gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <CardTitle>{title}</CardTitle>
+            <CardTitle>{cardTitle}</CardTitle>
             {subtitle ? <CardDescription>{subtitle}</CardDescription> : null}
           </div>
           <div className="flex gap-2">
@@ -406,7 +462,7 @@ function WalletsPage({
             ) : null}
           </div>
         </div>
-        {showGenerateButton ? (
+        {showBotToggle ? (
           <div className="flex justify-end">
             <div className="flex items-center gap-2 rounded-md border px-3 py-1.5">
               <span className="text-sm text-muted-foreground">
@@ -428,7 +484,7 @@ function WalletsPage({
             {botError}
           </div>
         ) : null}
-        {!showGenerateButton && !subtitle ? (
+        {!showGenerateButton && !showBotToggle && !subtitle ? (
           <CardDescription>Данные берутся из таблицы wallets.</CardDescription>
         ) : null}
         {error ? (
@@ -825,7 +881,7 @@ function WalletsPage({
             <span className="text-muted-foreground">
               Страница {safePage} из {totalPages}
             </span>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
                 variant="outline"
@@ -834,6 +890,22 @@ function WalletsPage({
               >
                 Назад
               </Button>
+              {buildPageItems(safePage, totalPages).map((item, index) =>
+                item === "dots" ? (
+                  <span key={`dots-${index}`} className="px-1 text-muted-foreground">
+                    ...
+                  </span>
+                ) : (
+                  <Button
+                    key={item}
+                    size="sm"
+                    variant={item === safePage ? "default" : "outline"}
+                    onClick={() => setPage(item)}
+                  >
+                    {item}
+                  </Button>
+                )
+              )}
               <Button
                 size="sm"
                 variant="outline"
@@ -1178,7 +1250,7 @@ function SettingsPage() {
 
             <div className="grid gap-4 md:grid-cols-3">
               <div className="space-y-2">
-                <Label htmlFor="settings-time-sec">time_sec</Label>
+                <Label htmlFor="settings-time-sec">Интервал (сек)</Label>
                 <Input
                   id="settings-time-sec"
                   type="number"
@@ -1189,7 +1261,7 @@ function SettingsPage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="settings-min-amount">min_amount</Label>
+                <Label htmlFor="settings-min-amount">Мин. сумма</Label>
                 <Input
                   id="settings-min-amount"
                   type="number"
@@ -1200,7 +1272,7 @@ function SettingsPage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="settings-max-amount">max_amount</Label>
+                <Label htmlFor="settings-max-amount">Макс. сумма</Label>
                 <Input
                   id="settings-max-amount"
                   type="number"
@@ -1232,7 +1304,7 @@ function SettingsPage() {
               <div className="flex items-center justify-between">
                 <div>
                   <p className="text-sm font-medium">Кошелек админа</p>
-                  <p className="text-xs text-muted-foreground">Основной рабочий кошелек администратора.</p>
+                  <p className="text-xs text-muted-foreground">Кошелек с которого пополняются балансы.</p>
                 </div>
                 {!adminWallet ? (
                   <Button onClick={() => void createAdminWallet()} disabled={adminWalletLoading}>
@@ -1299,8 +1371,8 @@ function SettingsPage() {
             <div className="mt-4 space-y-3 rounded-md border p-3">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="text-sm font-medium">Наш токен</p>
-                  <p className="text-xs text-muted-foreground">Детали кастомного токена.</p>
+                  <p className="text-sm font-medium">Кастомный токен</p>
+                  <p className="text-xs text-muted-foreground">Адрес смартконтракта и символ.</p>
                 </div>
                 {tokens.length === 0 ? (
                   <Button size="sm" variant="outline" onClick={addTokenRow}>
@@ -1549,47 +1621,104 @@ function SettingsPage() {
   );
 }
 
-function TestsPage() {
+function TransferPage() {
   const [adminWallet, setAdminWallet] = useState<AdminWalletItem | null>(null);
   const [balanceData, setBalanceData] = useState<WalletBalanceResponse | null>(null);
-  const [wallets, setWallets] = useState<Wallet[]>([]);
+  const [solTopUpWallets, setSolTopUpWallets] = useState<Wallet[]>([]);
+  const [tokenTopUpWallets, setTokenTopUpWallets] = useState<Wallet[]>([]);
+  const [solTopUpWalletsCount, setSolTopUpWalletsCount] = useState(0);
+  const [tokenTopUpWalletsCount, setTokenTopUpWalletsCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const [isTransferOpen, setIsTransferOpen] = useState(false);
-  const [targetWalletId, setTargetWalletId] = useState("");
+  const [targetWalletPubkey, setTargetWalletPubkey] = useState("");
   const [asset, setAsset] = useState<"sol" | "token">("sol");
   const [transferAmount, setTransferAmount] = useState("0.001");
   const [transferLoading, setTransferLoading] = useState(false);
   const [transferResult, setTransferResult] = useState<TransferResponse | null>(null);
   const [transferResultOpen, setTransferResultOpen] = useState(false);
-  const [deleteOpen, setDeleteOpen] = useState(false);
   const [balanceOpen, setBalanceOpen] = useState(false);
+  const [solTopUpNote, setSolTopUpNote] = useState<string | null>(null);
+  const [solTopUpConfirmOpen, setSolTopUpConfirmOpen] = useState(false);
+  const [solTopUpProgressOpen, setSolTopUpProgressOpen] = useState(false);
+  const [solTopUpRunning, setSolTopUpRunning] = useState(false);
+  const [solTopUpLogs, setSolTopUpLogs] = useState<string[]>([]);
+  const [tokenTopUpAmount, setTokenTopUpAmount] = useState("10000");
+  const [tokenTopUpNote, setTokenTopUpNote] = useState<string | null>(null);
+  const [tokenTopUpConfirmOpen, setTokenTopUpConfirmOpen] = useState(false);
+  const [tokenTopUpProgressOpen, setTokenTopUpProgressOpen] = useState(false);
+  const [tokenTopUpRunning, setTokenTopUpRunning] = useState(false);
+  const [tokenTopUpLogs, setTokenTopUpLogs] = useState<string[]>([]);
+  const transferTokenLabel = balanceData?.tokens[0]?.symbol || "Токен";
+  const customTokenSymbol = balanceData?.tokens[0]?.symbol || "SYMB";
+  const customTokenBalance = Number.parseFloat(balanceData?.tokens[0]?.amount ?? "0");
+  const hasSolTopUpWallets = solTopUpWalletsCount > 0;
+  const hasTokenTopUpWallets = tokenTopUpWalletsCount > 0;
+  const tokenTopUpAmountNumber = Number.parseFloat(tokenTopUpAmount);
+  const hasValidTokenTopUpAmount = Number.isFinite(tokenTopUpAmountNumber) && tokenTopUpAmountNumber > 0;
+  const requiredSolForTopUp = Number((solTopUpWalletsCount * 0.001).toFixed(3));
+  const requiredTokenForTopUp = Number(
+    ((hasValidTokenTopUpAmount ? tokenTopUpAmountNumber : 0) * tokenTopUpWalletsCount).toFixed(6)
+  );
+  const hasEnoughSolForTopUp = (balanceData?.sol ?? 0) >= requiredSolForTopUp;
+  const hasEnoughTokenForTopUp = customTokenBalance >= requiredTokenForTopUp;
 
   const load = async () => {
     setLoading(true);
     setError(null);
     try {
-      const [adminWalletResponse, walletsResponse] = await Promise.all([
+      const [adminWalletResponse, newWalletsResponse, noSolWalletsResponse, noTokenWalletsResponse] =
+        await Promise.all([
         fetch(apiUrl("/api/settings/admin-wallet")),
-        fetch(apiUrl("/api/wallets?filter=working")),
+        fetch(apiUrl("/api/wallets?filter=new")),
+        fetch(apiUrl("/api/wallets?filter=no-sol")),
+        fetch(apiUrl("/api/wallets?filter=no-token"))
       ]);
 
-      if (!adminWalletResponse.ok || !walletsResponse.ok) {
+      if (!adminWalletResponse.ok) {
         throw new Error("Load failed");
+      }
+      if (newWalletsResponse.ok && noSolWalletsResponse.ok && noTokenWalletsResponse.ok) {
+        const [newPayload, noSolPayload, noTokenPayload] = await Promise.all([
+          newWalletsResponse.json() as Promise<{ items?: Wallet[] }>,
+          noSolWalletsResponse.json() as Promise<{ items?: Wallet[] }>,
+          noTokenWalletsResponse.json() as Promise<{ items?: Wallet[] }>
+        ]);
+
+        const solMergedById = new Map<number, Wallet>();
+        for (const wallet of newPayload.items ?? []) {
+          solMergedById.set(wallet.id, wallet);
+        }
+        for (const wallet of noSolPayload.items ?? []) {
+          solMergedById.set(wallet.id, wallet);
+        }
+
+        const tokenMergedById = new Map<number, Wallet>();
+        for (const wallet of newPayload.items ?? []) {
+          tokenMergedById.set(wallet.id, wallet);
+        }
+        for (const wallet of noTokenPayload.items ?? []) {
+          tokenMergedById.set(wallet.id, wallet);
+        }
+
+        const nextSolWallets = Array.from(solMergedById.values());
+        const nextTokenWallets = Array.from(tokenMergedById.values());
+        setSolTopUpWallets(nextSolWallets);
+        setTokenTopUpWallets(nextTokenWallets);
+        setSolTopUpWalletsCount(nextSolWallets.length);
+        setTokenTopUpWalletsCount(nextTokenWallets.length);
+      } else {
+        setSolTopUpWallets([]);
+        setTokenTopUpWallets([]);
+        setSolTopUpWalletsCount(0);
+        setTokenTopUpWalletsCount(0);
       }
 
       const adminWalletPayload = (await adminWalletResponse.json()) as { item: AdminWalletItem | null };
-      const walletsPayload = (await walletsResponse.json()) as { items: Wallet[] };
       const nextAdminWallet = adminWalletPayload.item ?? null;
-      const nextWallets = walletsPayload.items ?? [];
 
       setAdminWallet(nextAdminWallet);
-      setWallets(nextWallets);
-
-      if (nextWallets.length > 0) {
-        setTargetWalletId(String(nextWallets[0].id));
-      }
 
       if (nextAdminWallet) {
         const balanceResponse = await fetch(apiUrl(`/api/settings/admin-wallet/${nextAdminWallet.id}/balance`));
@@ -1603,10 +1732,182 @@ function TestsPage() {
         setBalanceData(null);
       }
     } catch {
-      setError("Не удалось загрузить данные для тестов.");
+      setError("Не удалось загрузить данные для переводов.");
     } finally {
       setLoading(false);
     }
+  };
+
+  const sleep = (ms: number) => new Promise((resolve) => {
+    window.setTimeout(resolve, ms);
+  });
+
+  const appendSolTopUpLog = (line: string) => {
+    setSolTopUpLogs((prev) => [...prev, line]);
+  };
+
+  const appendTokenTopUpLog = (line: string) => {
+    setTokenTopUpLogs((prev) => [...prev, line]);
+  };
+
+  const startSolTopUp = async () => {
+    if (!adminWallet) {
+      setSolTopUpNote("Сначала создай кошелек админа.");
+      setSolTopUpConfirmOpen(false);
+      return;
+    }
+
+    const wallets = [...solTopUpWallets];
+    if (wallets.length === 0) {
+      setSolTopUpNote("Нет кошельков для зачисления.");
+      setSolTopUpConfirmOpen(false);
+      return;
+    }
+
+    setSolTopUpConfirmOpen(false);
+    setSolTopUpProgressOpen(true);
+    setSolTopUpRunning(true);
+    setSolTopUpLogs([]);
+    appendSolTopUpLog(`Старт зачисления SOL. Кошельков: ${wallets.length}.`);
+
+    for (let index = 0; index < wallets.length; index += 1) {
+      const wallet = wallets[index];
+      const shortAddress = `${wallet.pubkey.slice(0, 8)}...${wallet.pubkey.slice(-8)}`;
+      appendSolTopUpLog(`[${index + 1}/${wallets.length}] ${shortAddress}: отправка 0.001 SOL...`);
+
+      try {
+        const transferResponse = await fetch(apiUrl("/api/settings/tests/transfer"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            walletPubkey: wallet.pubkey,
+            asset: "sol",
+            amount: 0.001
+          })
+        });
+
+        const transferPayload = (await transferResponse.json()) as TransferResponse | { message?: string };
+        if (!transferResponse.ok || !("success" in transferPayload) || !transferPayload.success) {
+          const message =
+            "message" in transferPayload && typeof transferPayload.message === "string"
+              ? transferPayload.message
+              : "Transfer failed";
+          appendSolTopUpLog(`[${index + 1}/${wallets.length}] ${shortAddress}: ошибка перевода (${message})`);
+          await sleep(1000);
+          continue;
+        }
+
+        const updateResponse = await fetch(apiUrl("/api/wallets/top-up"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            walletId: wallet.id,
+            solFilled: true,
+            tokenFilled: false
+          })
+        });
+
+        if (!updateResponse.ok) {
+          appendSolTopUpLog(`[${index + 1}/${wallets.length}] ${shortAddress}: перевод OK, но БД не обновлена`);
+        } else {
+          appendSolTopUpLog(`[${index + 1}/${wallets.length}] ${shortAddress}: OK`);
+        }
+      } catch (e) {
+        appendSolTopUpLog(
+          `[${index + 1}/${wallets.length}] ${shortAddress}: ошибка (${e instanceof Error ? e.message : "unknown"})`
+        );
+      }
+
+      await sleep(1000);
+    }
+
+    appendSolTopUpLog("Зачисление завершено.");
+    setSolTopUpRunning(false);
+    await load();
+  };
+
+  const startTokenTopUp = async () => {
+    if (!adminWallet) {
+      setTokenTopUpNote("Сначала создай кошелек админа.");
+      setTokenTopUpConfirmOpen(false);
+      return;
+    }
+
+    if (!hasValidTokenTopUpAmount) {
+      setTokenTopUpNote("Укажи корректную сумму.");
+      setTokenTopUpConfirmOpen(false);
+      return;
+    }
+
+    const wallets = [...tokenTopUpWallets];
+    if (wallets.length === 0) {
+      setTokenTopUpNote("Нет кошельков для зачисления.");
+      setTokenTopUpConfirmOpen(false);
+      return;
+    }
+
+    setTokenTopUpConfirmOpen(false);
+    setTokenTopUpProgressOpen(true);
+    setTokenTopUpRunning(true);
+    setTokenTopUpLogs([]);
+    appendTokenTopUpLog(`Старт зачисления ${customTokenSymbol}. Кошельков: ${wallets.length}.`);
+
+    for (let index = 0; index < wallets.length; index += 1) {
+      const wallet = wallets[index];
+      const shortAddress = `${wallet.pubkey.slice(0, 8)}...${wallet.pubkey.slice(-8)}`;
+      appendTokenTopUpLog(
+        `[${index + 1}/${wallets.length}] ${shortAddress}: отправка ${tokenTopUpAmountNumber} ${customTokenSymbol}...`
+      );
+
+      try {
+        const transferResponse = await fetch(apiUrl("/api/settings/tests/transfer"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            walletPubkey: wallet.pubkey,
+            asset: "token",
+            amount: tokenTopUpAmountNumber
+          })
+        });
+
+        const transferPayload = (await transferResponse.json()) as TransferResponse | { message?: string };
+        if (!transferResponse.ok || !("success" in transferPayload) || !transferPayload.success) {
+          const message =
+            "message" in transferPayload && typeof transferPayload.message === "string"
+              ? transferPayload.message
+              : "Transfer failed";
+          appendTokenTopUpLog(`[${index + 1}/${wallets.length}] ${shortAddress}: ошибка перевода (${message})`);
+          await sleep(1000);
+          continue;
+        }
+
+        const updateResponse = await fetch(apiUrl("/api/wallets/top-up"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            walletId: wallet.id,
+            solFilled: false,
+            tokenFilled: true
+          })
+        });
+
+        if (!updateResponse.ok) {
+          appendTokenTopUpLog(`[${index + 1}/${wallets.length}] ${shortAddress}: перевод OK, но БД не обновлена`);
+        } else {
+          appendTokenTopUpLog(`[${index + 1}/${wallets.length}] ${shortAddress}: OK`);
+        }
+      } catch (e) {
+        appendTokenTopUpLog(
+          `[${index + 1}/${wallets.length}] ${shortAddress}: ошибка (${e instanceof Error ? e.message : "unknown"})`
+        );
+      }
+
+      await sleep(1000);
+    }
+
+    appendTokenTopUpLog("Зачисление завершено.");
+    setTokenTopUpRunning(false);
+    await load();
   };
 
   useEffect(() => {
@@ -1629,28 +1930,8 @@ function TestsPage() {
     }
   };
 
-  const deleteAdminWallet = async () => {
-    if (!adminWallet) return;
-    setWorking(true);
-    setError(null);
-    try {
-      const response = await fetch(apiUrl(`/api/settings/admin-wallet/${adminWallet.id}`), {
-        method: "DELETE"
-      });
-      if (!response.ok) {
-        throw new Error("Delete failed");
-      }
-      setDeleteOpen(false);
-      await load();
-    } catch {
-      setError("Не удалось удалить кошелек админа.");
-    } finally {
-      setWorking(false);
-    }
-  };
-
   const submitTransfer = async () => {
-    const walletId = Number.parseInt(targetWalletId, 10);
+    const walletPubkey = targetWalletPubkey.trim();
     const amount = Number.parseFloat(transferAmount);
 
     const showTransferResult = (result: TransferResponse) => {
@@ -1659,10 +1940,10 @@ function TestsPage() {
       setTransferResultOpen(true);
     };
 
-    if (!Number.isFinite(walletId) || walletId < 1) {
+    if (walletPubkey.length < 32) {
       showTransferResult({
         success: false,
-        message: "Укажи корректный ID кошелька.",
+        message: "Укажи корректный адрес кошелька.",
         signature: null
       });
       return;
@@ -1684,7 +1965,7 @@ function TestsPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          walletId,
+          walletPubkey,
           asset,
           amount
         })
@@ -1714,8 +1995,8 @@ function TestsPage() {
   return (
     <Card className="border-border/70 shadow-sm">
       <CardHeader>
-        <CardTitle>Тесты</CardTitle>
-        <CardDescription>Тестовые действия для SDK эндпоинтов.</CardDescription>
+        <CardTitle>Переводы и зачисления</CardTitle>
+        <CardDescription>Переводы из кошелька админа</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {loading ? (
@@ -1730,8 +2011,8 @@ function TestsPage() {
         <div className="space-y-3 rounded-md border p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="text-sm font-medium">Кошелек админа</p>
-              <p className="text-xs text-muted-foreground">Перевод SOL или токена в выбранный рабочий кошелек.</p>
+              <p className="text-sm font-medium">Свободный перевод</p>
+              <p className="text-xs text-muted-foreground">Перевод из админского кошелька.</p>
             </div>
             {!adminWallet ? (
               <Button onClick={() => void createAdminWallet()} disabled={working}>
@@ -1746,14 +2027,12 @@ function TestsPage() {
                   onClick={() => {
                     setAsset("sol");
                     setTransferAmount("0.001");
+                    setTargetWalletPubkey("");
                     setTransferResult(null);
                     setIsTransferOpen(true);
                   }}
                 >
                   Перевести
-                </Button>
-                <Button variant="destructive" onClick={() => setDeleteOpen(true)} disabled={working}>
-                  Удалить
                 </Button>
               </div>
             )}
@@ -1784,6 +2063,248 @@ function TestsPage() {
           ) : null}
         </div>
 
+        <div className="space-y-3 rounded-md border p-3">
+          <div>
+            <p className="text-sm font-medium">Зачислить SOL</p>
+            <p className="text-xs text-muted-foreground">Зачислить SOL на кошельки.</p>
+          </div>
+          <div className="rounded-md border px-3 py-2">
+            <p className="text-sm">
+              <span className="text-muted-foreground">Кошельки:</span>{" "}
+              <span className="font-medium">{solTopUpWalletsCount}</span>
+            </p>
+            <p className="mt-1 text-sm">
+              <span className="text-muted-foreground">Сумма пополнения:</span>{" "}
+              <span className="font-medium">0.001 SOL</span>
+            </p>
+            <p className="mt-1 text-sm">
+              <span className="text-muted-foreground">Требуется SOL:</span>{" "}
+              <span className="font-medium">{requiredSolForTopUp.toFixed(3)} SOL</span>
+            </p>
+            <p className="mt-1 text-sm">
+              <span className="text-muted-foreground">Статус:</span>{" "}
+              <span
+                className={cn(
+                  "font-medium",
+                  !hasSolTopUpWallets
+                    ? "text-muted-foreground"
+                    : hasEnoughSolForTopUp
+                      ? "text-emerald-800"
+                      : "text-red-800"
+                )}
+              >
+                {!hasSolTopUpWallets ? "Пусто" : hasEnoughSolForTopUp ? "Достаточно" : "Не достаточно"}
+              </span>
+            </p>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            {solTopUpNote ? <p className="text-xs text-muted-foreground">{solTopUpNote}</p> : <span />}
+            <Button
+              disabled={!hasSolTopUpWallets || solTopUpRunning}
+              onClick={() => {
+                if (!hasSolTopUpWallets) {
+                  setSolTopUpNote("Нет кошельков для зачисления.");
+                  return;
+                }
+                if (!adminWallet) {
+                  setSolTopUpNote("Сначала создай кошелек админа.");
+                  return;
+                }
+                setSolTopUpNote(null);
+                setSolTopUpConfirmOpen(true);
+              }}
+            >
+              Зачислить
+            </Button>
+          </div>
+        </div>
+
+        <Dialog open={solTopUpConfirmOpen} onOpenChange={setSolTopUpConfirmOpen}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Подтверждение</DialogTitle>
+              <DialogDescription>
+                Вы уверены? С кошелька админа спишется примерно {requiredSolForTopUp.toFixed(3)} SOL.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setSolTopUpConfirmOpen(false)}>
+                Отмена
+              </Button>
+              <Button onClick={() => void startSolTopUp()}>
+                Да, зачислить
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={solTopUpProgressOpen} onOpenChange={(open) => {
+          if (!solTopUpRunning) {
+            setSolTopUpProgressOpen(open);
+          }
+        }}>
+          <DialogContent className="sm:max-w-2xl">
+            <DialogHeader>
+              <DialogTitle>Зачисление SOL</DialogTitle>
+              <DialogDescription>
+                {solTopUpRunning ? "Выполняется по одному кошельку с паузой 1 сек." : "Операция завершена."}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="max-h-80 overflow-auto rounded-md border bg-muted/20 p-3">
+              {solTopUpLogs.length === 0 ? (
+                <p className="text-sm text-muted-foreground">Лог пуст.</p>
+              ) : (
+                <div className="space-y-1">
+                  {solTopUpLogs.map((line, index) => (
+                    <p key={`${index}-${line}`} className="font-mono text-xs">
+                      {line}
+                    </p>
+                  ))}
+                </div>
+              )}
+            </div>
+            <DialogFooter>
+              <Button
+                variant="outline"
+                disabled={solTopUpRunning}
+                onClick={() => setSolTopUpProgressOpen(false)}
+              >
+                Закрыть
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <div className="space-y-3 rounded-md border p-3">
+          <div>
+            <p className="text-sm font-medium">Зачислить {customTokenSymbol}</p>
+            <p className="text-xs text-muted-foreground">Зачислить {customTokenSymbol} на кошельки.</p>
+          </div>
+          <div className="rounded-md border px-3 py-2">
+            <p className="text-sm">
+              <span className="text-muted-foreground">Кошельки:</span>{" "}
+              <span className="font-medium">{tokenTopUpWalletsCount}</span>
+            </p>
+            <div className="mt-1 flex items-center gap-2 text-sm">
+              <span className="text-muted-foreground">Сумма пополнения:</span>
+              <Input
+                type="number"
+                min={0}
+                step="0.000001"
+                value={tokenTopUpAmount}
+                onChange={(event) => setTokenTopUpAmount(event.currentTarget.value)}
+                className="h-8 w-36"
+              />
+              <span className="font-medium">{customTokenSymbol}</span>
+            </div>
+            <p className="mt-1 text-sm">
+              <span className="text-muted-foreground">Требуется {customTokenSymbol}:</span>{" "}
+              <span className="font-medium">{requiredTokenForTopUp.toFixed(6)}</span>
+            </p>
+            <p className="mt-1 text-sm">
+              <span className="text-muted-foreground">Статус:</span>{" "}
+              <span
+                className={cn(
+                  "font-medium",
+                  !hasTokenTopUpWallets || !hasValidTokenTopUpAmount
+                    ? "text-muted-foreground"
+                    : hasEnoughTokenForTopUp
+                      ? "text-emerald-800"
+                      : "text-red-800"
+                )}
+              >
+                {!hasTokenTopUpWallets
+                  ? "Пусто"
+                  : !hasValidTokenTopUpAmount
+                    ? "Укажи сумму"
+                    : hasEnoughTokenForTopUp
+                      ? "Достаточно"
+                      : "Не достаточно"}
+              </span>
+            </p>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            {tokenTopUpNote ? <p className="text-xs text-muted-foreground">{tokenTopUpNote}</p> : <span />}
+            <Button
+              disabled={!hasTokenTopUpWallets || !hasValidTokenTopUpAmount || tokenTopUpRunning}
+              onClick={() => {
+                if (!hasTokenTopUpWallets) {
+                  setTokenTopUpNote("Нет кошельков для зачисления.");
+                  return;
+                }
+                if (!hasValidTokenTopUpAmount) {
+                  setTokenTopUpNote("Укажи корректную сумму.");
+                  return;
+                }
+                if (!adminWallet) {
+                  setTokenTopUpNote("Сначала создай кошелек админа.");
+                  return;
+                }
+                setTokenTopUpNote(null);
+                setTokenTopUpConfirmOpen(true);
+              }}
+            >
+              Зачислить
+            </Button>
+          </div>
+        </div>
+
+        <Dialog open={tokenTopUpConfirmOpen} onOpenChange={setTokenTopUpConfirmOpen}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Подтверждение</DialogTitle>
+              <DialogDescription>
+                Вы уверены? С кошелька админа спишется примерно {requiredTokenForTopUp.toFixed(6)} {customTokenSymbol}.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setTokenTopUpConfirmOpen(false)}>
+                Отмена
+              </Button>
+              <Button onClick={() => void startTokenTopUp()}>
+                Да, зачислить
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={tokenTopUpProgressOpen} onOpenChange={(open) => {
+          if (!tokenTopUpRunning) {
+            setTokenTopUpProgressOpen(open);
+          }
+        }}>
+          <DialogContent className="sm:max-w-2xl">
+            <DialogHeader>
+              <DialogTitle>Зачисление {customTokenSymbol}</DialogTitle>
+              <DialogDescription>
+                {tokenTopUpRunning ? "Выполняется по одному кошельку с паузой 1 сек." : "Операция завершена."}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="max-h-80 overflow-auto rounded-md border bg-muted/20 p-3">
+              {tokenTopUpLogs.length === 0 ? (
+                <p className="text-sm text-muted-foreground">Лог пуст.</p>
+              ) : (
+                <div className="space-y-1">
+                  {tokenTopUpLogs.map((line, index) => (
+                    <p key={`${index}-${line}`} className="font-mono text-xs">
+                      {line}
+                    </p>
+                  ))}
+                </div>
+              )}
+            </div>
+            <DialogFooter>
+              <Button
+                variant="outline"
+                disabled={tokenTopUpRunning}
+                onClick={() => setTokenTopUpProgressOpen(false)}
+              >
+                Закрыть
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
         <Dialog
           open={isTransferOpen}
           onOpenChange={(open) => {
@@ -1793,24 +2314,23 @@ function TestsPage() {
             }
           }}
         >
-          <DialogContent className="sm:max-w-md">
-            <DialogHeader>
-              <DialogTitle>Перевести</DialogTitle>
-              <DialogDescription>
-                Выбери кошелек по ID и актив для перевода из кошелька админа.
-              </DialogDescription>
-            </DialogHeader>
-            <div className="space-y-3">
-              <div className="space-y-2">
-                <Label htmlFor="transfer-wallet-id">ID кошелька</Label>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Перевести</DialogTitle>
+            <DialogDescription>
+                Укажи адрес кошелька, актив и сумму для перевода из кошелька админа.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-2">
+                <Label htmlFor="transfer-wallet-pubkey">Адрес кошелька</Label>
                 <Input
-                  id="transfer-wallet-id"
-                  type="number"
-                  min={1}
-                  value={targetWalletId}
-                  onChange={(event) => setTargetWalletId(event.currentTarget.value)}
+                  id="transfer-wallet-pubkey"
+                  value={targetWalletPubkey}
+                  onChange={(event) => setTargetWalletPubkey(event.currentTarget.value)}
+                  placeholder="Вставь Solana адрес"
                 />
-              </div>
+            </div>
               <div className="space-y-2">
                 <Label htmlFor="transfer-asset">Что переводим</Label>
                 <select
@@ -1824,7 +2344,7 @@ function TestsPage() {
                   className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs"
                 >
                   <option value="sol">SOL</option>
-                  <option value="token">Кастомный токен</option>
+                  <option value="token">{transferTokenLabel}</option>
                 </select>
               </div>
               <div className="space-y-2">
@@ -1881,23 +2401,6 @@ function TestsPage() {
           </DialogContent>
         </Dialog>
 
-        <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-          <DialogContent className="sm:max-w-md">
-            <DialogHeader>
-              <DialogTitle>Удалить кошелек админа</DialogTitle>
-              <DialogDescription>Подтверди удаление кошелька админа.</DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setDeleteOpen(false)} disabled={working}>
-                Отмена
-              </Button>
-              <Button variant="destructive" onClick={() => void deleteAdminWallet()} disabled={working}>
-                {working ? "Удаляем..." : "Удалить"}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-
         <Dialog open={balanceOpen} onOpenChange={setBalanceOpen}>
           <DialogContent className="sm:max-w-md">
             <DialogHeader>
@@ -1937,6 +2440,191 @@ function TestsPage() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+      </CardContent>
+    </Card>
+  );
+}
+
+function LogsPage() {
+  const [items, setItems] = useState<LogItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [liveStatus, setLiveStatus] = useState<"connecting" | "connected" | "disconnected">("connecting");
+  const pageRef = useRef(1);
+
+  const load = async (nextPage: number) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await fetch(apiUrl(`/api/logs?page=${nextPage}&limit=${PAGE_SIZE}`));
+      if (!response.ok) {
+        throw new Error(`Request failed: ${response.status}`);
+      }
+      const payload = (await response.json()) as LogsResponse;
+      setItems(payload.items ?? []);
+      setPage(payload.page ?? nextPage);
+      setTotalPages(payload.totalPages ?? 1);
+    } catch {
+      setError("Не удалось загрузить историю операций.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load(1);
+  }, []);
+
+  useEffect(() => {
+    pageRef.current = page;
+  }, [page]);
+
+  useEffect(() => {
+    let socket: WebSocket | null = null;
+    let reconnectTimer: number | null = null;
+    let stopped = false;
+
+    const connect = () => {
+      if (stopped) return;
+      setLiveStatus("connecting");
+      socket = new WebSocket(wsUrl("/ws/logs"));
+
+      socket.onopen = () => {
+        setLiveStatus("connected");
+      };
+
+      socket.onmessage = (event) => {
+        try {
+          const payload = JSON.parse(String(event.data)) as { type?: string };
+          if (payload.type === "logs:init" || payload.type === "logs:update") {
+            void load(pageRef.current);
+          }
+        } catch {
+          // ignore malformed messages
+        }
+      };
+
+      socket.onerror = () => {
+        socket?.close();
+      };
+
+      socket.onclose = () => {
+        setLiveStatus("disconnected");
+        if (!stopped) {
+          reconnectTimer = window.setTimeout(() => {
+            connect();
+          }, 3000);
+        }
+      };
+    };
+
+    connect();
+
+    return () => {
+      stopped = true;
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+      }
+      socket?.close();
+    };
+  }, []);
+
+  return (
+    <Card className="border-border/70 shadow-sm">
+      <CardHeader>
+        <CardTitle>История</CardTitle>
+        <CardDescription>
+          Список операций :{" "}
+          {liveStatus === "connected" ? "Online" : liveStatus === "connecting" ? "подключаемся..." : "отключено"}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {loading ? (
+          <div className="rounded-md border px-3 py-2 text-sm text-muted-foreground">Загрузка...</div>
+        ) : null}
+        {error ? (
+          <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            {error}
+          </div>
+        ) : null}
+
+        <div className="rounded-lg border">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-[220px]">Дата</TableHead>
+                <TableHead className="w-[120px]">Сумма</TableHead>
+                <TableHead>TXID</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {items.length === 0 && !loading ? (
+                <TableRow>
+                  <TableCell colSpan={3} className="text-center text-muted-foreground">
+                    Нет операций.
+                  </TableCell>
+                </TableRow>
+              ) : (
+                items.map((item) => (
+                  <TableRow key={item.id}>
+                    <TableCell>{formatDate(item.createdAt)}</TableCell>
+                    <TableCell>{item.amount}</TableCell>
+                    <TableCell>
+                      <a
+                        href={`https://solscan.io/tx/${item.txid}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="break-all text-primary underline-offset-4 hover:underline"
+                      >
+                        {item.txid}
+                      </a>
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          <span className="text-muted-foreground">
+            Страница {page} из {Math.max(1, totalPages)}
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              disabled={loading || page <= 1}
+              onClick={() => void load(page - 1)}
+            >
+              Назад
+            </Button>
+            {buildPageItems(page, Math.max(1, totalPages)).map((item, index) =>
+              item === "dots" ? (
+                <span key={`logs-dots-${index}`} className="px-1 text-muted-foreground">
+                  ...
+                </span>
+              ) : (
+                <Button
+                  key={`logs-page-${item}`}
+                  variant={item === page ? "default" : "outline"}
+                  disabled={loading}
+                  onClick={() => void load(item)}
+                >
+                  {item}
+                </Button>
+              )
+            )}
+            <Button
+              variant="outline"
+              disabled={loading || page >= totalPages}
+              onClick={() => void load(page + 1)}
+            >
+              Вперед
+            </Button>
+          </div>
+        </div>
       </CardContent>
     </Card>
   );
@@ -2019,16 +2707,80 @@ function LoginPage({ onSuccess }: { onSuccess: (user: User) => void }) {
 }
 
 function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
+  const [workingCount, setWorkingCount] = useState<number | null>(null);
+  const [newWalletsCount, setNewWalletsCount] = useState<number | null>(null);
+  const [noTokenCount, setNoTokenCount] = useState<number | null>(null);
+  const [noSolCount, setNoSolCount] = useState<number | null>(null);
+
+  useEffect(() => {
+    let stopped = false;
+
+    const loadNewWalletsCount = async () => {
+      try {
+        const [workingResponse, newResponse, noTokenResponse, noSolResponse] = await Promise.all([
+          fetch(apiUrl("/api/wallets?filter=working")),
+          fetch(apiUrl("/api/wallets?filter=new")),
+          fetch(apiUrl("/api/wallets?filter=no-token")),
+          fetch(apiUrl("/api/wallets?filter=no-sol"))
+        ]);
+
+        if (workingResponse.ok) {
+          const payload = (await workingResponse.json()) as { items?: Wallet[] };
+          if (!stopped) {
+            setWorkingCount(payload.items?.length ?? 0);
+          }
+        }
+
+        if (newResponse.ok) {
+          const payload = (await newResponse.json()) as { items?: Wallet[] };
+          if (!stopped) {
+            setNewWalletsCount(payload.items?.length ?? 0);
+          }
+        }
+
+        if (noTokenResponse.ok) {
+          const payload = (await noTokenResponse.json()) as { items?: Wallet[] };
+          if (!stopped) {
+            setNoTokenCount(payload.items?.length ?? 0);
+          }
+        }
+
+        if (noSolResponse.ok) {
+          const payload = (await noSolResponse.json()) as { items?: Wallet[] };
+          if (!stopped) {
+            setNoSolCount(payload.items?.length ?? 0);
+          }
+        }
+      } catch {
+        // keep last value
+      }
+    };
+
+    void loadNewWalletsCount();
+    const timer = window.setInterval(() => {
+      void loadNewWalletsCount();
+    }, 5000);
+
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
   const navItems = useMemo(
     () => [
-      { to: "/", label: "Главная" },
-      { to: "/new-wallets", label: "Новые" },
-      { to: "/no-sol", label: "Нет SOL" },
-      { to: "/no-token", label: "Нет Токена" },
-      { to: "/tests", label: "Тесты" },
+      { to: "/", label: workingCount === null ? "Рабочие" : `Рабочие (${workingCount})` },
+      {
+        to: "/new-wallets",
+        label: newWalletsCount === null ? "Новые" : `Новые (${newWalletsCount})`
+      },
+      { to: "/no-token", label: noTokenCount === null ? "Нет Токена" : `Нет Токена (${noTokenCount})` },
+      { to: "/no-sol", label: noSolCount === null ? "Нет SOL" : `Нет SOL (${noSolCount})` },
+      { to: "/logs", label: "История" },
+      { to: "/transfer", label: "Переводы" },
       { to: "/settings", label: "Настройки" },
     ],
-    [],
+    [workingCount, newWalletsCount, noTokenCount, noSolCount],
   );
 
   return (
@@ -2070,18 +2822,18 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
               <WalletsPage
                 title="Рабочие кошельки"
                 filter="working"
-                subtitle="список кошельков которые в работе."
-                showGenerateButton
+                subtitle="Список кошельков с балансами."
+                showBotToggle
                 compactView
                 alignCenter
                 actionButtons={[
-                  { label: "Пополнить", variant: "default" },
                   { label: "Баланс", variant: "outline" },
                   { label: "Удалить", variant: "destructive" },
                 ]}
               />
             }
           />
+          <Route path="/logs" element={<LogsPage />} />
           <Route
             path="/new-wallets"
             element={
@@ -2089,10 +2841,11 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
                 title="Новые кошельки"
                 subtitle="Кошельки которые еще не пополнены."
                 filter="new"
+                showGenerateButton
+                showCountInTitle
                 compactView
                 alignCenter
                 actionButtons={[
-                  { label: "Пополнить", variant: "default" },
                   { label: "Баланс", variant: "outline" },
                   { label: "Удалить", variant: "destructive" },
                 ]}
@@ -2110,7 +2863,6 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
                 alignCenter
                 topUpMode="sol-only"
                 actionButtons={[
-                  { label: "Пополнить", variant: "default" },
                   { label: "Баланс", variant: "outline" },
                   { label: "Удалить", variant: "destructive" },
                 ]}
@@ -2128,14 +2880,14 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
                 alignCenter
                 topUpMode="token-only"
                 actionButtons={[
-                  { label: "Пополнить", variant: "default" },
                   { label: "Баланс", variant: "outline" },
                   { label: "Удалить", variant: "destructive" },
                 ]}
               />
             }
           />
-          <Route path="/tests" element={<TestsPage />} />
+          <Route path="/transfer" element={<TransferPage />} />
+          <Route path="/tests" element={<Navigate to="/transfer" replace />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

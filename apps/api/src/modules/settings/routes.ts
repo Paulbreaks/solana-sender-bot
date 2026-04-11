@@ -343,11 +343,11 @@ export default async function settingsRoutes(app: FastifyInstance) {
         body: {
           type: "object",
           properties: {
-            walletId: { type: "integer", minimum: 1 },
+            walletPubkey: { type: "string", minLength: 32, maxLength: 64 },
             asset: { type: "string", enum: ["sol", "token"] },
             amount: { type: "number", minimum: 0 }
           },
-          required: ["walletId", "asset", "amount"]
+          required: ["walletPubkey", "asset", "amount"]
         },
         response: {
           200: {
@@ -379,7 +379,7 @@ export default async function settingsRoutes(app: FastifyInstance) {
     },
     async (request, reply) => {
       const body = request.body as {
-        walletId: number;
+        walletPubkey: string;
         asset: "sol" | "token";
         amount: number;
       };
@@ -395,15 +395,12 @@ export default async function settingsRoutes(app: FastifyInstance) {
         return reply.code(400).send({ message: "Admin wallet is not created" });
       }
 
-      const targetWallet = await app.prisma.wallet.findUnique({
-        where: { id: body.walletId },
-        select: { id: true, pubkey: true }
-      });
-      if (!targetWallet) {
-        return reply.code(404).send({ message: "Target wallet not found" });
+      const targetPubkey = body.walletPubkey.trim();
+      if (targetPubkey.length === 0) {
+        return reply.code(400).send({ message: "Target wallet address is required" });
       }
 
-      if (targetWallet.pubkey === adminWallet.pubkey) {
+      if (targetPubkey === adminWallet.pubkey) {
         return reply.code(400).send({ message: "Target wallet must be different from admin wallet" });
       }
 
@@ -416,7 +413,7 @@ export default async function settingsRoutes(app: FastifyInstance) {
             transferSol({
               rpcUrl: env.SOLANA_RPC_URL,
               fromSecretKeyBase64: adminSecretKeyBase64,
-              toPubkey: targetWallet.pubkey,
+              toPubkey: targetPubkey,
               amountSol
             }),
             env.SOLANA_TX_TIMEOUT
@@ -447,13 +444,20 @@ export default async function settingsRoutes(app: FastifyInstance) {
           transferSplToken({
             rpcUrl: env.SOLANA_RPC_URL,
             fromSecretKeyBase64: adminSecretKeyBase64,
-            toPubkey: targetWallet.pubkey,
+            toPubkey: targetPubkey,
             mintPubkey: token.pubkey,
             amountRaw,
             decimals: token.decimal
           }),
           env.SOLANA_TX_TIMEOUT
         );
+
+        await app.prisma.log.create({
+          data: {
+            amount: body.amount.toFixed(2),
+            txid: result.signature
+          }
+        });
 
         return {
           success: true,

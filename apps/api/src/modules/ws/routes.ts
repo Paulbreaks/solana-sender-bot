@@ -29,36 +29,93 @@ function parseMessage(message: unknown): WsMessage {
 }
 
 export default async function wsRoutes(app: FastifyInstance) {
-  app.get("/echo", { websocket: true }, (connection) => {
-    connection.socket.send(
-      JSON.stringify({ type: "welcome", endpoint: "echo" })
-    );
+  const sendSafe = (socket: { send: (data: string) => void }, payload: unknown) => {
+    try {
+      socket.send(JSON.stringify(payload));
+    } catch {
+      // ignore send errors after socket close
+    }
+  };
 
-    connection.socket.on("message", (message: unknown) => {
+  app.get("/echo", { websocket: true }, (socket) => {
+    sendSafe(socket, { type: "welcome", endpoint: "echo" });
+
+    socket.on("message", (message: unknown) => {
       const parsed = parseMessage(message);
       if (parsed.type === "ping") {
-        connection.socket.send(JSON.stringify({ type: "pong" }));
+        sendSafe(socket, { type: "pong" });
         return;
       }
       if (parsed.type === "echo") {
-        connection.socket.send(
-          JSON.stringify({ type: "echo", payload: parsed.payload ?? "" })
-        );
+        sendSafe(socket, { type: "echo", payload: parsed.payload ?? "" });
         return;
       }
-      connection.socket.send(
-        JSON.stringify({ type: "unknown", payload: parsed.raw })
-      );
+      sendSafe(socket, { type: "unknown", payload: parsed.raw });
     });
   });
 
-  app.get("/ping", { websocket: true }, (connection) => {
-    connection.socket.send(JSON.stringify({ type: "pong" }));
-    connection.socket.on("message", (message: unknown) => {
+  app.get("/ping", { websocket: true }, (socket) => {
+    sendSafe(socket, { type: "pong" });
+    socket.on("message", (message: unknown) => {
       const parsed = parseMessage(message);
       if (parsed.type === "ping") {
-        connection.socket.send(JSON.stringify({ type: "pong" }));
+        sendSafe(socket, { type: "pong" });
       }
+    });
+  });
+
+  app.get("/logs", { websocket: true }, (socket) => {
+    let lastLogId: number | null = null;
+    let closed = false;
+
+    const getLatestLogId = async (): Promise<number | null> => {
+      const latest = await app.prisma.log.findFirst({
+        orderBy: { id: "desc" },
+        select: { id: true }
+      });
+      return latest?.id ?? null;
+    };
+
+    const pushSnapshot = async () => {
+      try {
+        const latestId = await getLatestLogId();
+        lastLogId = latestId;
+        sendSafe(socket, { type: "logs:init", latestId });
+      } catch {
+        sendSafe(socket, { type: "logs:error", message: "Failed to load logs state" });
+      }
+    };
+
+    const timer = setInterval(async () => {
+      if (closed) return;
+      try {
+        const latestId = await getLatestLogId();
+        if (latestId !== lastLogId) {
+          lastLogId = latestId;
+          sendSafe(socket, { type: "logs:update", latestId });
+        }
+      } catch {
+        sendSafe(socket, { type: "logs:error", message: "Failed to check logs updates" });
+      }
+    }, 3000);
+
+    void pushSnapshot();
+
+    socket.on("message", (message: unknown) => {
+      const parsed = parseMessage(message);
+      if (parsed.type === "ping") {
+        sendSafe(socket, { type: "pong" });
+      }
+    });
+
+    socket.on("close", () => {
+      closed = true;
+      clearInterval(timer);
+    });
+
+    socket.on("error", () => {
+      closed = true;
+      clearInterval(timer);
     });
   });
 }

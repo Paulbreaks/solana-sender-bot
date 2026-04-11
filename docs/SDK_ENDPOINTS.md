@@ -55,7 +55,7 @@ Request body:
 
 ```json
 {
-  "walletId": 123,
+  "walletPubkey": "TargetWalletPubkey...",
   "asset": "sol",
   "amount": 0.001
 }

@@ -103,3 +103,43 @@ model AdminWallet {
 
   @@map("admin_wallets")
 }
+
+/// Лог переводов.
+model Log {
+  /// Уникальный идентификатор.
+  id Int @id @default(autoincrement())
+
+  /// Сумма перевода с точностью до 2 знаков.
+  amount Decimal @db.Decimal(18, 2)
+
+  /// TxID транзакции.
+  txid String
+
+  /// Дата и время создания записи.
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("logs")
+}
+
+/// Ошибки транзакций.
+model ErrorLog {
+  /// Уникальный идентификатор.
+  id Int @id @default(autoincrement())
+
+  /// Публичный ключ отправителя.
+  senderPubkey String @map("sender_pubkey")
+
+  /// Публичный ключ получателя.
+  receiverPubkey String @map("receiver_pubkey")
+
+  /// Текст ошибки.
+  text String @db.Text
+
+  /// Сумма операции.
+  amount Decimal @db.Decimal(36, 18)
+
+  /// Дата и время создания записи.
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("errors")
+}
