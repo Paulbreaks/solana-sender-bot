@@ -21,6 +21,8 @@ For transfer operations, API returns a unified response:
 - `INSUFFICIENT_TOKEN_BALANCE`: sender does not have enough custom token balance.
 - `RPC_ERROR`: any other Solana/RPC error not mapped to known balance cases.
 
+Note: `INSUFFICIENT_SOL_BALANCE` can also happen during token transfer when receiver token account (ATA) must be created and sender has not enough SOL for rent + fee.
+
 `message` values for mapped balance cases:
 
 - `Insufficient SOL balance`

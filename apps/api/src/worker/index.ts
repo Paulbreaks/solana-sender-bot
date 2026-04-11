@@ -36,7 +36,6 @@ async function readSettings(): Promise<WorkerSettings> {
 
 const tick = async () => {
   if (activeSettings.status !== "ON") {
-    app.log.info("worker tick skipped: bot status is off");
     return;
   }
 
@@ -46,10 +45,8 @@ const tick = async () => {
   }
 
   running = true;
-  app.log.info({ timeSec: activeSettings.timeSec }, "worker tick");
   try {
-    await cleanup();
-    app.log.info("worker jobs completed");
+    await cleanup({ prisma, logger: app.log });
   } catch (error) {
     app.log.error({ error }, "worker jobs failed");
   } finally {
@@ -89,7 +86,7 @@ const refreshSettings = async () => {
 
 const bootstrap = async () => {
   activeSettings = await readSettings();
-  app.log.info({ settings: activeSettings }, "worker started with settings");
+  app.log.warn({ settings: activeSettings }, "worker started with settings");
 
   restartScheduler();
   settingsPollTimer = setInterval(() => {

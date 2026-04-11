@@ -2452,6 +2452,9 @@ function LogsPage() {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [liveStatus, setLiveStatus] = useState<"connecting" | "connected" | "disconnected">("connecting");
+  const [botEnabled, setBotEnabled] = useState(false);
+  const [botSaving, setBotSaving] = useState(false);
+  const [botError, setBotError] = useState<string | null>(null);
   const pageRef = useRef(1);
 
   const load = async (nextPage: number) => {
@@ -2476,6 +2479,58 @@ function LogsPage() {
   useEffect(() => {
     void load(1);
   }, []);
+
+  useEffect(() => {
+    const loadBotStatus = async () => {
+      setBotError(null);
+      try {
+        const response = await fetch(apiUrl("/api/settings"));
+        if (!response.ok) {
+          throw new Error(`Settings request failed: ${response.status}`);
+        }
+        const payload = (await response.json()) as SettingsResponse;
+        setBotEnabled(payload.status === "on");
+      } catch {
+        setBotError("Не удалось загрузить статус бота.");
+      }
+    };
+
+    void loadBotStatus();
+  }, []);
+
+  const updateBotStatus = async (checked: boolean) => {
+    setBotSaving(true);
+    setBotError(null);
+
+    try {
+      const currentResponse = await fetch(apiUrl("/api/settings"));
+      if (!currentResponse.ok) {
+        throw new Error(`Settings request failed: ${currentResponse.status}`);
+      }
+      const current = (await currentResponse.json()) as SettingsResponse;
+
+      const saveResponse = await fetch(apiUrl("/api/settings"), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: checked ? "on" : "off",
+          timeSec: current.timeSec,
+          minAmount: current.minAmount,
+          maxAmount: current.maxAmount
+        })
+      });
+
+      if (!saveResponse.ok) {
+        throw new Error(`Settings save failed: ${saveResponse.status}`);
+      }
+
+      setBotEnabled(checked);
+    } catch {
+      setBotError("Не удалось обновить статус бота.");
+    } finally {
+      setBotSaving(false);
+    }
+  };
 
   useEffect(() => {
     pageRef.current = page;
@@ -2533,12 +2588,34 @@ function LogsPage() {
 
   return (
     <Card className="border-border/70 shadow-sm">
-      <CardHeader>
-        <CardTitle>История</CardTitle>
-        <CardDescription>
-          Список операций :{" "}
-          {liveStatus === "connected" ? "Online" : liveStatus === "connecting" ? "подключаемся..." : "отключено"}
-        </CardDescription>
+      <CardHeader className="gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <CardTitle>Таблица прогресса</CardTitle>
+            <CardDescription>
+              Список операций :{" "}
+              {liveStatus === "connected" ? "Online" : liveStatus === "connecting" ? "подключаемся..." : "отключено"}
+            </CardDescription>
+          </div>
+          <div className="flex items-center gap-2 rounded-md border px-3 py-1.5">
+            <span className="text-sm text-muted-foreground">
+              {botSaving ? "Сохраняем..." : botEnabled ? "Вкл" : "Выкл"}
+            </span>
+            <Switch
+              checked={botEnabled}
+              onCheckedChange={(checked) => {
+                void updateBotStatus(checked);
+              }}
+              disabled={botSaving}
+              aria-label="Тумблер бота"
+            />
+          </div>
+        </div>
+        {botError ? (
+          <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            {botError}
+          </div>
+        ) : null}
       </CardHeader>
       <CardContent className="space-y-4">
         {loading ? (
@@ -2631,8 +2708,8 @@ function LogsPage() {
 }
 
 function LoginPage({ onSuccess }: { onSuccess: (user: User) => void }) {
-  const [email, setEmail] = useState("admin@usdtx.local");
-  const [password, setPassword] = useState("demo12345");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -2707,6 +2784,7 @@ function LoginPage({ onSuccess }: { onSuccess: (user: User) => void }) {
 }
 
 function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [workingCount, setWorkingCount] = useState<number | null>(null);
   const [newWalletsCount, setNewWalletsCount] = useState<number | null>(null);
   const [noTokenCount, setNoTokenCount] = useState<number | null>(null);
@@ -2769,14 +2847,14 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
 
   const navItems = useMemo(
     () => [
-      { to: "/", label: workingCount === null ? "Рабочие" : `Рабочие (${workingCount})` },
+      { to: "/", label: "Главная" },
+      { to: "/working", label: workingCount === null ? "Рабочие" : `Рабочие (${workingCount})` },
       {
         to: "/new-wallets",
         label: newWalletsCount === null ? "Новые" : `Новые (${newWalletsCount})`
       },
       { to: "/no-token", label: noTokenCount === null ? "Нет Токена" : `Нет Токена (${noTokenCount})` },
       { to: "/no-sol", label: noSolCount === null ? "Нет SOL" : `Нет SOL (${noSolCount})` },
-      { to: "/logs", label: "История" },
       { to: "/transfer", label: "Переводы" },
       { to: "/settings", label: "Настройки" },
     ],
@@ -2807,7 +2885,7 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
           </nav>
           <div className="ml-auto flex items-center gap-2">
             <span className="text-sm text-muted-foreground">{user.email}</span>
-            <Button variant="outline" size="sm" onClick={onLogout}>
+            <Button variant="outline" size="sm" onClick={() => setLogoutConfirmOpen(true)}>
               Выйти
             </Button>
           </div>
@@ -2816,14 +2894,14 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
 
       <main className="mx-auto w-full max-w-6xl px-4 py-6">
         <Routes>
+          <Route path="/" element={<LogsPage />} />
           <Route
-            path="/"
+            path="/working"
             element={
               <WalletsPage
                 title="Рабочие кошельки"
                 filter="working"
                 subtitle="Список кошельков с балансами."
-                showBotToggle
                 compactView
                 alignCenter
                 actionButtons={[
@@ -2833,7 +2911,7 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
               />
             }
           />
-          <Route path="/logs" element={<LogsPage />} />
+          <Route path="/logs" element={<Navigate to="/" replace />} />
           <Route
             path="/new-wallets"
             element={
@@ -2892,6 +2970,29 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
+
+      <Dialog open={logoutConfirmOpen} onOpenChange={setLogoutConfirmOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Подтверждение выхода</DialogTitle>
+            <DialogDescription>Вы уверены, что хотите выйти из аккаунта?</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setLogoutConfirmOpen(false)}>
+              Отмена
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                setLogoutConfirmOpen(false);
+                onLogout();
+              }}
+            >
+              Выйти
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
