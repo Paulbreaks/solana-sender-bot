@@ -1,9 +1,31 @@
-node_modules
-.pnpm-store
-.turbo
-.DS_Store
+# Dependencies
+**/node_modules/
+**/.pnpm-store/
+
+# Build outputs / caches
+**/.turbo/
+**/dist/
+**/build/
+**/coverage/
+**/.cache/
+**/out/
+**/*.tsbuildinfo
+
+# Environment files
 .env
+.env.local
+.env.*.local
+!.env.example
+
+# Logs
 *.log
-dist
-build
-coverage
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS / editor
+.DS_Store
+.idea/
+*.swp
+*.swo
