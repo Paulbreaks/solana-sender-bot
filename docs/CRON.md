@@ -9,7 +9,7 @@
 ## Как добавлять задачи
 
 1. Создаем файл задачи в `apps/api/src/worker/jobs/`.
-2. Экспортируем функцию и добавь ее в `apps/api/src/worker/jobs/index.ts`.
+2. Экспортируем функцию и добавляем ее в `apps/api/src/worker/jobs/index.ts`.
 3. В `apps/api/src/worker/index.ts` вызываем эту функцию внутри `onTick`.
 
 ### Пример

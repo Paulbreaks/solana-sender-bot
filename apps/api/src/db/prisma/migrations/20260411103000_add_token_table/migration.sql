@@ -1,0 +1,9 @@
+SET NAMES utf8mb4;
+
+CREATE TABLE `token` (
+  `pubkey` VARCHAR(191) NOT NULL,
+  `symbol` VARCHAR(191) NOT NULL,
+  `decimal` INT NOT NULL,
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`pubkey`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

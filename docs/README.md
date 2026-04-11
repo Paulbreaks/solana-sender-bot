@@ -3,7 +3,7 @@
 Шаблон монорепо для быстрого старта:
 
 - `apps/api`: Fastify + Prisma + worker (cron)
-- `apps/web`: React + Vite + PrimeReact
+- `apps/web`: React + Vite + Tailwind v4 + shadcn/ui
 - `packages/*`: shared/config/sdk пакеты
 - `infra/docker/compose.dev.yml`: локальная docker-среда
 
@@ -22,6 +22,29 @@
 ```env
 PHPMYADMIN_ALLOW_NO_PASSWORD=true
 ```
+
+## Демо доступ
+
+- Логин: `admin@usdtx.local`
+- Пароль: `demo12345`
+
+Пользователь создается миграцией и доступен после `make migrate`.
+
+## API (текущее)
+
+- `POST /api/auth/login`
+  - body: `{ "email": "...", "password": "..." }`
+  - response `200`: `{ "id": 1, "email": "..." }`
+- `GET /api/wallets?filter=<value>`
+  - `filter`: `all | working | new | no-sol | no-token`
+  - response: `{ "items": [...] }`
+
+Фильтры:
+
+- `working`: `empty_sol = false` и `empty_token = false`
+- `new`: `updated_at = null`
+- `no-sol`: `empty_sol = true`
+- `no-token`: `empty_token = true`
 
 ## Инициализация нового проекта
 

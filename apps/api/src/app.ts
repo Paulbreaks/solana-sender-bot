@@ -7,16 +7,21 @@ import healthRoutes from "./modules/health/routes.js";
 import wsRoutes from "./modules/ws/routes.js";
 import authRoutes from "./modules/auth/routes.js";
 import walletRoutes from "./modules/wallets/routes.js";
+import settingsRoutes from "./modules/settings/routes.js";
 
 export function buildApp() {
   const app = Fastify({ logger: true });
 
-  app.register(cors, { origin: true });
+  app.register(cors, {
+    origin: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+  });
   app.register(dbPlugin);
   app.register(websocketPlugin);
   app.register(swaggerPlugin);
   app.register(authRoutes, { prefix: "/api/auth" });
   app.register(walletRoutes, { prefix: "/api/wallets" });
+  app.register(settingsRoutes, { prefix: "/api/settings" });
   app.register(healthRoutes, { prefix: "/health" });
   app.register(wsRoutes, { prefix: "/ws" });
 

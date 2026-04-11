@@ -8,6 +8,11 @@ generator client {
   provider = "prisma-client-js"
 }
 
+enum SettingStatus {
+  ON @map("on")
+  OFF @map("off")
+}
+
 /// Пользователи приложения.
 model User {
   /// Уникальный идентификатор пользователя.
@@ -46,4 +51,41 @@ model Wallet {
   updatedAt DateTime? @map("updated_at")
 
   @@map("wallets")
+}
+
+/// Настройки бота.
+model Setting {
+  /// Уникальный идентификатор настройки.
+  id Int @id @default(autoincrement())
+
+  /// Статус бота: on/off.
+  status SettingStatus
+
+  /// Интервал в секундах.
+  timeSec Int @map("time_sec")
+
+  /// Минимальная сумма.
+  minAmount Int @map("min_amount")
+
+  /// Максимальная сумма.
+  maxAmount Int @map("max_amount")
+
+  @@map("settings")
+}
+
+/// Токены для работы с кошельками.
+model Token {
+  /// Адрес mint токена.
+  pubkey String @id
+
+  /// Символ токена.
+  symbol String
+
+  /// Количество знаков после запятой.
+  decimal Int
+
+  /// Дата и время создания записи.
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("token")
 }

@@ -1,9 +1,20 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { BrowserRouter, NavLink, Navigate, Route, Routes } from "react-router-dom";
+import { Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import {
   Table,
   TableBody,
@@ -29,9 +40,32 @@ type Wallet = {
   updatedAt: string | null;
 };
 
+type WalletBalanceToken = {
+  pubkey: string;
+  symbol: string;
+  decimal: number;
+  amount: string;
+};
+
+type WalletBalanceResponse = {
+  walletId: number;
+  pubkey: string;
+  sol: number;
+  tokens: WalletBalanceToken[];
+};
+
+type SettingsResponse = {
+  id: number;
+  status: "on" | "off";
+  timeSec: number;
+  minAmount: number;
+  maxAmount: number;
+};
+
 type WalletFilter = "working" | "new" | "no-sol" | "no-token";
 
 const USER_STORAGE_KEY = "usdtx_user";
+const PAGE_SIZE = 100;
 const API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ??
   `${window.location.protocol}//${window.location.hostname}:38127`;
@@ -44,21 +78,63 @@ function formatDate(value: string | null): string {
   if (!value) return "none";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString();
+  const day = String(date.getDate()).padStart(2, "0");
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const year = date.getFullYear();
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${day}/${month}/${year}, ${hours}:${minutes}`;
 }
 
 function WalletsPage({
   title,
   filter,
+  subtitle,
   showGenerateButton = false,
+  compactView = false,
+  showRefresh = true,
+  alignCenter = false,
+  actionButtons = [],
+  topUpMode = "both",
 }: {
   title: string;
   filter: WalletFilter;
+  subtitle?: string;
   showGenerateButton?: boolean;
+  compactView?: boolean;
+  showRefresh?: boolean;
+  alignCenter?: boolean;
+  actionButtons?: Array<{
+    label: string;
+    variant?: "default" | "outline" | "destructive";
+  }>;
+  topUpMode?: "both" | "sol-only" | "token-only";
 }) {
   const [items, setItems] = useState<Wallet[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [botEnabled, setBotEnabled] = useState(false);
+  const [botSaving, setBotSaving] = useState(false);
+  const [botError, setBotError] = useState<string | null>(null);
+  const [isGenerateOpen, setIsGenerateOpen] = useState(false);
+  const [generateCount, setGenerateCount] = useState("100");
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [generateError, setGenerateError] = useState<string | null>(null);
+  const [topUpWallet, setTopUpWallet] = useState<Wallet | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [topUpSolFilled, setTopUpSolFilled] = useState(true);
+  const [topUpTokenFilled, setTopUpTokenFilled] = useState(true);
+  const [topUpSaving, setTopUpSaving] = useState(false);
+  const [topUpError, setTopUpError] = useState<string | null>(null);
+  const [deleteWallet, setDeleteWallet] = useState<Wallet | null>(null);
+  const [deleteSaving, setDeleteSaving] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [balanceWallet, setBalanceWallet] = useState<Wallet | null>(null);
+  const [balanceData, setBalanceData] = useState<WalletBalanceResponse | null>(null);
+  const [balanceLoading, setBalanceLoading] = useState(false);
+  const [balanceError, setBalanceError] = useState<string | null>(null);
+  const [balanceCopied, setBalanceCopied] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -78,30 +154,270 @@ function WalletsPage({
   };
 
   useEffect(() => {
+    setPage(1);
     void load();
   }, [filter]);
+
+  useEffect(() => {
+    if (!showGenerateButton) return;
+
+    const loadBotStatus = async () => {
+      setBotError(null);
+      try {
+        const response = await fetch(apiUrl("/api/settings"));
+        if (!response.ok) {
+          throw new Error(`Settings request failed: ${response.status}`);
+        }
+        const payload = (await response.json()) as SettingsResponse;
+        setBotEnabled(payload.status === "on");
+      } catch {
+        setBotError("Не удалось загрузить статус бота.");
+      }
+    };
+
+    void loadBotStatus();
+  }, [showGenerateButton]);
+
+  const updateBotStatus = async (checked: boolean) => {
+    setBotSaving(true);
+    setBotError(null);
+
+    try {
+      const currentResponse = await fetch(apiUrl("/api/settings"));
+      if (!currentResponse.ok) {
+        throw new Error(`Settings request failed: ${currentResponse.status}`);
+      }
+      const current = (await currentResponse.json()) as SettingsResponse;
+
+      const saveResponse = await fetch(apiUrl("/api/settings"), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: checked ? "on" : "off",
+          timeSec: current.timeSec,
+          minAmount: current.minAmount,
+          maxAmount: current.maxAmount
+        })
+      });
+
+      if (!saveResponse.ok) {
+        throw new Error(`Settings save failed: ${saveResponse.status}`);
+      }
+
+      setBotEnabled(checked);
+    } catch {
+      setBotError("Не удалось обновить статус бота.");
+    } finally {
+      setBotSaving(false);
+    }
+  };
+
+  const totalPages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pagedItems = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return items.slice(start, start + PAGE_SIZE);
+  }, [items, safePage]);
+
+  const submitGenerate = async () => {
+    const parsed = Number.parseInt(generateCount, 10);
+    const count = Math.min(300, Math.max(1, Number.isFinite(parsed) ? parsed : 100));
+
+    setIsGenerating(true);
+    setGenerateError(null);
+
+    try {
+      const response = await fetch(apiUrl("/api/wallets/generate"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ count }),
+      });
+
+      if (!response.ok) {
+        throw new Error(`Generate failed: ${response.status}`);
+      }
+
+      setIsGenerateOpen(false);
+      setGenerateCount("100");
+      setPage(1);
+      await load();
+    } catch {
+      setGenerateError("Не удалось создать кошельки");
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const copyWalletAddress = async () => {
+    if (!topUpWallet) return;
+    try {
+      await navigator.clipboard.writeText(topUpWallet.pubkey);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  const closeTopUpDialog = () => {
+    setTopUpWallet(null);
+    setCopied(false);
+    setTopUpError(null);
+    setTopUpSaving(false);
+    setTopUpSolFilled(true);
+    setTopUpTokenFilled(true);
+  };
+
+  const submitTopUp = async () => {
+    if (!topUpWallet) return;
+
+    if (topUpMode === "both" && !topUpSolFilled && !topUpTokenFilled) {
+      setTopUpError("Выбери хотя бы один пункт пополнения.");
+      return;
+    }
+
+    setTopUpSaving(true);
+    setTopUpError(null);
+
+    try {
+      const response = await fetch(apiUrl("/api/wallets/top-up"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          walletId: topUpWallet.id,
+          solFilled:
+            topUpMode === "sol-only" ? true : topUpMode === "token-only" ? false : topUpSolFilled,
+          tokenFilled:
+            topUpMode === "sol-only" ? false : topUpMode === "token-only" ? true : topUpTokenFilled,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error(`Top-up failed: ${response.status}`);
+      }
+
+      closeTopUpDialog();
+      await load();
+    } catch {
+      setTopUpError("Не удалось обновить статус пополнения.");
+    } finally {
+      setTopUpSaving(false);
+    }
+  };
+
+  const submitDelete = async () => {
+    if (!deleteWallet) return;
+    setDeleteSaving(true);
+    setDeleteError(null);
+    try {
+      const response = await fetch(apiUrl(`/api/wallets/${deleteWallet.id}`), {
+        method: "DELETE",
+      });
+
+      if (!response.ok) {
+        throw new Error(`Delete failed: ${response.status}`);
+      }
+
+      setDeleteWallet(null);
+      await load();
+    } catch {
+      setDeleteError("Не удалось удалить кошелек.");
+    } finally {
+      setDeleteSaving(false);
+    }
+  };
+
+  const closeBalanceDialog = () => {
+    setBalanceWallet(null);
+    setBalanceData(null);
+    setBalanceError(null);
+    setBalanceLoading(false);
+    setBalanceCopied(false);
+  };
+
+  const openBalanceDialog = async (wallet: Wallet) => {
+    setBalanceWallet(wallet);
+    setBalanceData(null);
+    setBalanceError(null);
+    setBalanceLoading(true);
+    setBalanceCopied(false);
+
+    try {
+      const response = await fetch(apiUrl(`/api/wallets/${wallet.id}/balance`));
+      if (!response.ok) {
+        throw new Error(`Balance failed: ${response.status}`);
+      }
+      const payload = (await response.json()) as WalletBalanceResponse;
+      setBalanceData(payload);
+    } catch {
+      setBalanceError("Не удалось загрузить баланс.");
+    } finally {
+      setBalanceLoading(false);
+    }
+  };
+
+  const copyBalanceAddress = async () => {
+    if (!balanceWallet) return;
+    try {
+      await navigator.clipboard.writeText(balanceWallet.pubkey);
+      setBalanceCopied(true);
+      setTimeout(() => setBalanceCopied(false), 1500);
+    } catch {
+      setBalanceCopied(false);
+    }
+  };
 
   return (
     <Card className="border-border/70 shadow-sm">
       <CardHeader className="gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle>{title}</CardTitle>
+          <div>
+            <CardTitle>{title}</CardTitle>
+            {subtitle ? <CardDescription>{subtitle}</CardDescription> : null}
+          </div>
           <div className="flex gap-2">
             {showGenerateButton ? (
               <Button
                 onClick={() => {
-                  window.alert("Логику генерации добавим на следующем шаге.");
+                  setGenerateError(null);
+                  setIsGenerateOpen(true);
                 }}
               >
-                Сгенерировать кошельки
+                Создать кошельки
               </Button>
             ) : null}
-            <Button variant="outline" onClick={() => void load()}>
-              Обновить
-            </Button>
+            {!showGenerateButton && showRefresh ? (
+              <Button variant="outline" onClick={() => void load()}>
+                Обновить
+              </Button>
+            ) : null}
           </div>
         </div>
-        <CardDescription>Данные берутся из таблицы wallets.</CardDescription>
+        {showGenerateButton ? (
+          <div className="flex justify-end">
+            <div className="flex items-center gap-2 rounded-md border px-3 py-1.5">
+              <span className="text-sm text-muted-foreground">
+                {botSaving ? "Сохраняем..." : botEnabled ? "Вкл" : "Выкл"}
+              </span>
+              <Switch
+                checked={botEnabled}
+                onCheckedChange={(checked) => {
+                  void updateBotStatus(checked);
+                }}
+                disabled={botSaving}
+                aria-label="Тумблер бота"
+              />
+            </div>
+          </div>
+        ) : null}
+        {botError ? (
+          <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            {botError}
+          </div>
+        ) : null}
+        {!showGenerateButton && !subtitle ? (
+          <CardDescription>Данные берутся из таблицы wallets.</CardDescription>
+        ) : null}
         {error ? (
           <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
             {error}
@@ -109,58 +425,857 @@ function WalletsPage({
         ) : null}
       </CardHeader>
       <CardContent>
+        <Dialog
+          open={isGenerateOpen}
+          onOpenChange={(open) => {
+            setIsGenerateOpen(open);
+            if (!open) {
+              setGenerateError(null);
+            }
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Создать кошельки</DialogTitle>
+              <DialogDescription>
+                Укажи количество кошельков от 1 до 300. По умолчанию 100.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-2">
+              <Label htmlFor="generate-count">Количество</Label>
+              <Input
+                id="generate-count"
+                type="number"
+                min={1}
+                max={300}
+                value={generateCount}
+                onChange={(event) => setGenerateCount(event.currentTarget.value)}
+              />
+            </div>
+            {generateError ? (
+              <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                {generateError}
+              </div>
+            ) : null}
+            <DialogFooter>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setIsGenerateOpen(false);
+                }}
+                disabled={isGenerating}
+              >
+                Отмена
+              </Button>
+              <Button onClick={() => void submitGenerate()} disabled={isGenerating}>
+                {isGenerating ? "Создаем..." : "Создать"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+        <Dialog
+          open={Boolean(topUpWallet)}
+          onOpenChange={(open) => {
+            if (!open) {
+              closeTopUpDialog();
+            }
+          }}
+        >
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Пополнить кошелек</DialogTitle>
+              <DialogDescription>
+                {topUpMode === "sol-only"
+                  ? "Отправь SOL на адрес ниже."
+                  : topUpMode === "token-only"
+                    ? "Отправь токен на адрес ниже."
+                    : "Отправь средства на адрес ниже."}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-2">
+              <Label>Адрес кошелька</Label>
+              <div className="flex w-full items-start gap-2 rounded-md border px-3 py-2">
+                <code className="min-w-0 flex-1 break-all text-xs md:text-sm">
+                  {topUpWallet?.pubkey}
+                </code>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="outline"
+                  className="shrink-0"
+                  onClick={() => void copyWalletAddress()}
+                  aria-label="Скопировать адрес"
+                >
+                  <Copy className="h-4 w-4" />
+                </Button>
+              </div>
+              {copied ? (
+                <p className="text-xs text-muted-foreground">Скопировано</p>
+              ) : null}
+              {topUpMode === "both" ? (
+                <div className="space-y-3 rounded-md border px-3 py-2">
+                  <label className="flex items-center gap-2 text-sm">
+                    <Checkbox
+                      checked={topUpSolFilled}
+                      onCheckedChange={(next) => {
+                        setTopUpSolFilled(Boolean(next));
+                      }}
+                    />
+                    <span>SOL - Пополнено</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-sm">
+                    <Checkbox
+                      checked={topUpTokenFilled}
+                      onCheckedChange={(next) => {
+                        setTopUpTokenFilled(Boolean(next));
+                      }}
+                    />
+                    <span>Токен - Пополнено</span>
+                  </label>
+                </div>
+              ) : null}
+              {topUpError ? (
+                <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                  {topUpError}
+                </div>
+              ) : null}
+            </div>
+            <DialogFooter>
+              <Button
+                variant="outline"
+                onClick={closeTopUpDialog}
+                disabled={topUpSaving}
+              >
+                Отмена
+              </Button>
+              <Button onClick={() => void submitTopUp()} disabled={topUpSaving}>
+                {topUpSaving ? "Сохраняем..." : "Пополнено!"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+        <Dialog
+          open={Boolean(deleteWallet)}
+          onOpenChange={(open) => {
+            if (!open) {
+              setDeleteWallet(null);
+              setDeleteError(null);
+              setDeleteSaving(false);
+            }
+          }}
+        >
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Удалить кошелек</DialogTitle>
+              <DialogDescription>
+                Это действие необратимо. Кошелек будет удален из базы.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-2">
+              <Label>Кошелек</Label>
+              <div className="rounded-md border px-3 py-2 text-sm">
+                <p className="font-medium">ID: {deleteWallet?.id}</p>
+                <p className="break-all font-mono text-xs text-muted-foreground md:text-sm">
+                  {deleteWallet?.pubkey}
+                </p>
+              </div>
+              {deleteError ? (
+                <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                  {deleteError}
+                </div>
+              ) : null}
+            </div>
+            <DialogFooter>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setDeleteWallet(null);
+                  setDeleteError(null);
+                  setDeleteSaving(false);
+                }}
+                disabled={deleteSaving}
+              >
+                Отмена
+              </Button>
+              <Button
+                variant="destructive"
+                onClick={() => void submitDelete()}
+                disabled={deleteSaving}
+              >
+                {deleteSaving ? "Удаляем..." : "Удалить"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+        <Dialog
+          open={Boolean(balanceWallet)}
+          onOpenChange={(open) => {
+            if (!open) {
+              closeBalanceDialog();
+            }
+          }}
+        >
+          <DialogContent className="sm:max-w-2xl">
+            <DialogHeader>
+              <DialogTitle>Баланс кошелька</DialogTitle>
+              <DialogDescription>
+                SOL и токены из таблицы token.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-3">
+              <div>
+                <Label>Адрес кошелька</Label>
+                <div className="mt-1 flex w-full items-start gap-2 rounded-md border px-3 py-2">
+                  <code className="min-w-0 flex-1 break-all text-xs md:text-sm">
+                    {balanceWallet?.pubkey}
+                  </code>
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="outline"
+                    className="shrink-0"
+                    onClick={() => void copyBalanceAddress()}
+                    aria-label="Скопировать адрес"
+                  >
+                    <Copy className="h-4 w-4" />
+                  </Button>
+                </div>
+                {balanceCopied ? (
+                  <p className="mt-1 text-xs text-muted-foreground">Скопировано</p>
+                ) : null}
+              </div>
+              {balanceLoading ? (
+                <div className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
+                  Загрузка баланса...
+                </div>
+              ) : null}
+              {balanceError ? (
+                <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                  {balanceError}
+                </div>
+              ) : null}
+              {balanceData ? (
+                <div className="space-y-3">
+                  <div className="rounded-md border px-3 py-2">
+                    <p className="text-sm">
+                      <span className="text-muted-foreground">SOL:</span>{" "}
+                      <span className="font-medium">{balanceData.sol}</span>
+                    </p>
+                  </div>
+                  <div className="overflow-x-auto rounded-md border">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Symbol</TableHead>
+                          <TableHead>Mint</TableHead>
+                          <TableHead className="text-right">Balance</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {balanceData.tokens.length === 0 ? (
+                          <TableRow>
+                            <TableCell colSpan={3} className="text-center text-muted-foreground">
+                              В таблице token пока нет записей
+                            </TableCell>
+                          </TableRow>
+                        ) : (
+                          balanceData.tokens.map((token) => (
+                            <TableRow key={token.pubkey}>
+                              <TableCell>{token.symbol}</TableCell>
+                              <TableCell className="font-mono text-xs">{token.pubkey}</TableCell>
+                              <TableCell className="text-right">{token.amount}</TableCell>
+                            </TableRow>
+                          ))
+                        )}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={closeBalanceDialog}>
+                Закрыть
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>ID</TableHead>
-                <TableHead>Pubkey</TableHead>
-                <TableHead>empty_sol</TableHead>
-                <TableHead>empty_token</TableHead>
-                <TableHead>created_at</TableHead>
-                <TableHead>updated_at</TableHead>
+                <TableHead className={cn(alignCenter && "text-center")}>ID</TableHead>
+                <TableHead className={cn(alignCenter && "text-center")}>
+                  {compactView ? "Адрес" : "Pubkey"}
+                </TableHead>
+                {compactView ? null : (
+                  <TableHead className={cn(alignCenter && "text-center")}>empty_sol</TableHead>
+                )}
+                {compactView ? null : (
+                  <TableHead className={cn(alignCenter && "text-center")}>empty_token</TableHead>
+                )}
+                <TableHead className={cn(alignCenter && "text-center")}>
+                  {compactView ? "Создан" : "created_at"}
+                </TableHead>
+                {compactView ? null : (
+                  <TableHead className={cn(alignCenter && "text-center")}>updated_at</TableHead>
+                )}
+                {compactView ? (
+                  <TableHead className={cn(alignCenter && "text-center")}>Действия</TableHead>
+                ) : null}
               </TableRow>
             </TableHeader>
             <TableBody>
               {loading ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="h-24 text-center text-muted-foreground">
+                  <TableCell
+                    colSpan={compactView ? 4 : 6}
+                    className="h-24 text-center text-muted-foreground"
+                  >
                     Загрузка...
                   </TableCell>
                 </TableRow>
               ) : items.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="h-24 text-center text-muted-foreground">
+                  <TableCell
+                    colSpan={compactView ? 4 : 6}
+                    className="h-24 text-center text-muted-foreground"
+                  >
                     Нет кошельков
                   </TableCell>
                 </TableRow>
               ) : (
-                items.map((wallet) => (
+                pagedItems.map((wallet) => (
                   <TableRow key={wallet.id}>
-                    <TableCell>{wallet.id}</TableCell>
-                    <TableCell className="font-mono text-xs md:text-sm">{wallet.pubkey}</TableCell>
-                    <TableCell>{String(wallet.emptySol)}</TableCell>
-                    <TableCell>{String(wallet.emptyToken)}</TableCell>
-                    <TableCell>{formatDate(wallet.createdAt)}</TableCell>
-                    <TableCell>{formatDate(wallet.updatedAt)}</TableCell>
+                    <TableCell className={cn(alignCenter && "text-center")}>{wallet.id}</TableCell>
+                    <TableCell
+                      className={cn(
+                        "font-mono text-xs md:text-sm",
+                        alignCenter && "text-center"
+                      )}
+                    >
+                      {wallet.pubkey}
+                    </TableCell>
+                    {compactView ? null : (
+                      <TableCell className={cn(alignCenter && "text-center")}>
+                        {String(wallet.emptySol)}
+                      </TableCell>
+                    )}
+                    {compactView ? null : (
+                      <TableCell className={cn(alignCenter && "text-center")}>
+                        {String(wallet.emptyToken)}
+                      </TableCell>
+                    )}
+                    <TableCell className={cn(alignCenter && "text-center")}>
+                      {formatDate(wallet.createdAt)}
+                    </TableCell>
+                    {compactView ? null : (
+                      <TableCell className={cn(alignCenter && "text-center")}>
+                        {formatDate(wallet.updatedAt)}
+                      </TableCell>
+                    )}
+                    {compactView ? (
+                      <TableCell className={cn(alignCenter && "text-center")}>
+                        <div
+                          className={cn(
+                            "flex gap-2",
+                            alignCenter && "justify-center"
+                          )}
+                        >
+                          {actionButtons.map((action) => (
+                            <Button
+                              key={action.label}
+                              size="sm"
+                              variant={action.variant ?? "outline"}
+                              onClick={() => {
+                                if (action.label === "Пополнить") {
+                                  setTopUpWallet(wallet);
+                                  setCopied(false);
+                                  setTopUpSolFilled(true);
+                                  setTopUpTokenFilled(true);
+                                  setTopUpError(null);
+                                  return;
+                                }
+                                if (action.label === "Удалить") {
+                                  setDeleteWallet(wallet);
+                                  setDeleteError(null);
+                                  return;
+                                }
+                                if (action.label === "Баланс") {
+                                  void openBalanceDialog(wallet);
+                                  return;
+                                }
+                                window.alert(`${action.label}: ${wallet.pubkey}`);
+                              }}
+                            >
+                              {action.label}
+                            </Button>
+                          ))}
+                        </div>
+                      </TableCell>
+                    ) : null}
                   </TableRow>
                 ))
               )}
             </TableBody>
           </Table>
         </div>
+        {items.length > 0 ? (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm">
+            <span className="text-muted-foreground">
+              Страница {safePage} из {totalPages}
+            </span>
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={safePage <= 1}
+                onClick={() => setPage((prev) => Math.max(1, prev - 1))}
+              >
+                Назад
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((prev) => Math.min(totalPages, prev + 1))}
+              >
+                Вперед
+              </Button>
+            </div>
+          </div>
+        ) : null}
       </CardContent>
     </Card>
   );
 }
 
 function SettingsPage() {
+  const [tokens, setTokens] = useState<Array<{ pubkey: string; symbol: string; decimal: string }>>(
+    []
+  );
+  const [tokenDeleteIndex, setTokenDeleteIndex] = useState<number | null>(null);
+  const [status, setStatus] = useState(false);
+  const [timeSec, setTimeSec] = useState("60");
+  const [minAmount, setMinAmount] = useState("1");
+  const [maxAmount, setMaxAmount] = useState("1000");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [tokensSaving, setTokensSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  const [tokensError, setTokensError] = useState<string | null>(null);
+  const [tokensSuccess, setTokensSuccess] = useState<string | null>(null);
+
+  useEffect(() => {
+    const load = async () => {
+      setLoading(true);
+      setError(null);
+      setTokensError(null);
+      try {
+        const [settingsResponse, tokensResponse] = await Promise.all([
+          fetch(apiUrl("/api/settings")),
+          fetch(apiUrl("/api/settings/tokens")),
+        ]);
+
+        if (!settingsResponse.ok || !tokensResponse.ok) {
+          throw new Error("Load failed");
+        }
+
+        const payload = (await settingsResponse.json()) as {
+          status: "on" | "off";
+          timeSec: number;
+          minAmount: number;
+          maxAmount: number;
+        };
+        const tokensPayload = (await tokensResponse.json()) as {
+          items: Array<{ pubkey: string; symbol: string; decimal: number }>;
+        };
+        setStatus(payload.status === "on");
+        setTimeSec(String(payload.timeSec));
+        setMinAmount(String(payload.minAmount));
+        setMaxAmount(String(payload.maxAmount));
+        setTokens(
+          (tokensPayload.items ?? []).map((item) => ({
+            pubkey: item.pubkey,
+            symbol: item.symbol,
+            decimal: String(item.decimal),
+          }))
+        );
+      } catch {
+        setError("Не удалось загрузить настройки и токены.");
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    void load();
+  }, []);
+
+  const save = async () => {
+    const nextTimeSec = Number.parseInt(timeSec, 10);
+    const nextMin = Number.parseInt(minAmount, 10);
+    const nextMax = Number.parseInt(maxAmount, 10);
+
+    if (!Number.isFinite(nextTimeSec) || nextTimeSec < 1) {
+      setError("time_sec должен быть целым числом >= 1.");
+      setSuccess(null);
+      return;
+    }
+
+    if (!Number.isFinite(nextMin) || nextMin < 0 || !Number.isFinite(nextMax) || nextMax < 0) {
+      setError("min_amount и max_amount должны быть целыми числами >= 0.");
+      setSuccess(null);
+      return;
+    }
+
+    if (nextMax < nextMin) {
+      setError("max_amount должен быть больше или равен min_amount.");
+      setSuccess(null);
+      return;
+    }
+
+    setSaving(true);
+    setError(null);
+    setSuccess(null);
+
+    try {
+      const response = await fetch(apiUrl("/api/settings"), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: status ? "on" : "off",
+          timeSec: nextTimeSec,
+          minAmount: nextMin,
+          maxAmount: nextMax,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error(`Save failed: ${response.status}`);
+      }
+
+      setSuccess("Настройки сохранены.");
+    } catch {
+      setError("Не удалось сохранить настройки.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const setTokenField = (
+    index: number,
+    field: "pubkey" | "symbol" | "decimal",
+    value: string
+  ) => {
+    setTokens((prev) =>
+      prev.map((item, idx) => (idx === index ? { ...item, [field]: value } : item))
+    );
+  };
+
+  const addTokenRow = () => {
+    if (tokens.length > 0) return;
+    setTokens([{ pubkey: "", symbol: "", decimal: "6" }]);
+  };
+
+  const normalizeTokens = (source: Array<{ pubkey: string; symbol: string; decimal: string }>) => {
+    if (source.length > 1) {
+      setTokensError("Разрешен только один токен.");
+      setTokensSuccess(null);
+      return null;
+    }
+
+    const normalized = source.map((item) => ({
+      pubkey: item.pubkey.trim(),
+      symbol: item.symbol.trim(),
+      decimal: Number.parseInt(item.decimal, 10),
+    }));
+
+    if (
+      normalized.some(
+        (item) => !item.pubkey || !item.symbol || !Number.isFinite(item.decimal) || item.decimal < 0
+      )
+    ) {
+      setTokensError("Заполни все поля токенов корректно.");
+      setTokensSuccess(null);
+      return null;
+    }
+
+    const unique = new Set(normalized.map((item) => item.pubkey));
+    if (unique.size !== normalized.length) {
+      setTokensError("Pubkey токенов должны быть уникальными.");
+      setTokensSuccess(null);
+      return null;
+    }
+
+    return normalized;
+  };
+
+  const persistTokens = async (
+    source: Array<{ pubkey: string; symbol: string; decimal: string }>,
+    successMessage: string
+  ) => {
+    const normalized = normalizeTokens(source);
+    if (!normalized) return false;
+
+    setTokensSaving(true);
+    setTokensError(null);
+    setTokensSuccess(null);
+
+    try {
+      const response = await fetch(apiUrl("/api/settings/tokens"), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items: normalized }),
+      });
+
+      if (!response.ok) {
+        throw new Error(`Save tokens failed: ${response.status}`);
+      }
+
+      setTokens(source);
+      setTokensSuccess(successMessage);
+      return true;
+    } catch {
+      setTokensError("Не удалось сохранить токены.");
+      return false;
+    } finally {
+      setTokensSaving(false);
+    }
+  };
+
+  const saveTokens = async () => {
+    await persistTokens(tokens, "Токены сохранены.");
+  };
+
+  const confirmDeleteToken = async () => {
+    if (tokenDeleteIndex === null) return;
+    const nextTokens = tokens.filter((_, idx) => idx !== tokenDeleteIndex);
+    const success = await persistTokens(nextTokens, "Токен удален.");
+    if (success) {
+      setTokenDeleteIndex(null);
+    }
+  };
+
   return (
     <Card className="border-border/70 shadow-sm">
       <CardHeader>
         <CardTitle>Настройки</CardTitle>
-        <CardDescription>Заглушка. Параметры добавим после согласования логики.</CardDescription>
+        <CardDescription>Параметры бота.</CardDescription>
       </CardHeader>
+      <CardContent className="space-y-4">
+        {loading ? (
+          <div className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
+            Загрузка...
+          </div>
+        ) : null}
+        {!loading ? (
+          <>
+            <div className="flex items-center justify-between rounded-md border px-3 py-2">
+              <div>
+                <p className="text-sm font-medium">Статус</p>
+                <p className="text-xs text-muted-foreground">{status ? "on" : "off"}</p>
+              </div>
+              <Switch
+                checked={status}
+                onCheckedChange={(checked) => {
+                  setStatus(checked);
+                }}
+                aria-label="Статус бота"
+              />
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-3">
+              <div className="space-y-2">
+                <Label htmlFor="settings-time-sec">time_sec</Label>
+                <Input
+                  id="settings-time-sec"
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={timeSec}
+                  onChange={(event) => setTimeSec(event.currentTarget.value)}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="settings-min-amount">min_amount</Label>
+                <Input
+                  id="settings-min-amount"
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={minAmount}
+                  onChange={(event) => setMinAmount(event.currentTarget.value)}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="settings-max-amount">max_amount</Label>
+                <Input
+                  id="settings-max-amount"
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={maxAmount}
+                  onChange={(event) => setMaxAmount(event.currentTarget.value)}
+                />
+              </div>
+            </div>
+
+            {error ? (
+              <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                {error}
+              </div>
+            ) : null}
+            {success ? (
+              <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-700">
+                {success}
+              </div>
+            ) : null}
+            <div className="flex justify-end">
+              <Button onClick={() => void save()} disabled={saving}>
+                {saving ? "Сохраняем..." : "Сохранить"}
+              </Button>
+            </div>
+
+            <div className="mt-4 space-y-3 rounded-md border p-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-medium">Наш токен</p>
+                  <p className="text-xs text-muted-foreground">Детали кастомного токена.</p>
+                </div>
+                {tokens.length === 0 ? (
+                  <Button size="sm" variant="outline" onClick={addTokenRow}>
+                    Добавить токен
+                  </Button>
+                ) : null}
+              </div>
+
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Pubkey</TableHead>
+                      <TableHead>Symbol</TableHead>
+                      <TableHead>Decimal</TableHead>
+                      <TableHead className="text-right">Действие</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {tokens.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={4} className="text-center text-muted-foreground">
+                          Нет токенов
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      tokens.map((item, index) => (
+                        <TableRow key={`${item.pubkey}-${index}`}>
+                          <TableCell>
+                            <Input
+                              value={item.pubkey}
+                              onChange={(event) =>
+                                setTokenField(index, "pubkey", event.currentTarget.value)
+                              }
+                              placeholder="Mint pubkey"
+                            />
+                          </TableCell>
+                          <TableCell>
+                            <Input
+                              value={item.symbol}
+                              onChange={(event) =>
+                                setTokenField(index, "symbol", event.currentTarget.value)
+                              }
+                              placeholder="USDT"
+                            />
+                          </TableCell>
+                          <TableCell>
+                            <Input
+                              type="number"
+                              min={0}
+                              step={1}
+                              value={item.decimal}
+                              onChange={(event) =>
+                                setTokenField(index, "decimal", event.currentTarget.value)
+                              }
+                            />
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <Button
+                              size="sm"
+                              variant="destructive"
+                              onClick={() => setTokenDeleteIndex(index)}
+                              disabled={tokensSaving}
+                            >
+                              Удалить
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+
+              {tokensError ? (
+                <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                  {tokensError}
+                </div>
+              ) : null}
+              {tokensSuccess ? (
+                <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-700">
+                  {tokensSuccess}
+                </div>
+              ) : null}
+              <div className="flex justify-end">
+                <Button onClick={() => void saveTokens()} disabled={tokensSaving}>
+                  {tokensSaving ? "Сохраняем..." : "Сохранить токены"}
+                </Button>
+              </div>
+            </div>
+
+            <Dialog
+              open={tokenDeleteIndex !== null}
+              onOpenChange={(open) => {
+                if (!open) {
+                  setTokenDeleteIndex(null);
+                }
+              }}
+            >
+              <DialogContent className="sm:max-w-md">
+                <DialogHeader>
+                  <DialogTitle>Удалить токен</DialogTitle>
+                  <DialogDescription>
+                    Подтверди удаление токена из формы настроек.
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="rounded-md border px-3 py-2 text-sm">
+                  {tokenDeleteIndex !== null ? (
+                    <>
+                      <p className="font-medium">{tokens[tokenDeleteIndex]?.symbol || "-"}</p>
+                      <p className="break-all font-mono text-xs text-muted-foreground">
+                        {tokens[tokenDeleteIndex]?.pubkey || "-"}
+                      </p>
+                    </>
+                  ) : null}
+                </div>
+                <DialogFooter>
+                  <Button
+                    variant="outline"
+                    onClick={() => setTokenDeleteIndex(null)}
+                    disabled={tokensSaving}
+                  >
+                    Отмена
+                  </Button>
+                  <Button variant="destructive" onClick={() => void confirmDeleteToken()} disabled={tokensSaving}>
+                    {tokensSaving ? "Удаляем..." : "Удалить"}
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          </>
+        ) : null}
+      </CardContent>
     </Card>
   );
 }
@@ -290,23 +1405,75 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
             path="/"
             element={
               <WalletsPage
-                title="Рабочие кошельки (empty_sol=false и empty_token=false)"
+                title="Рабочие кошельки"
                 filter="working"
+                subtitle="список кошельков которые в работе."
                 showGenerateButton
+                compactView
+                alignCenter
+                actionButtons={[
+                  { label: "Пополнить", variant: "default" },
+                  { label: "Баланс", variant: "outline" },
+                  { label: "Удалить", variant: "destructive" },
+                ]}
               />
             }
           />
           <Route
             path="/new-wallets"
-            element={<WalletsPage title="Новые кошельки (updated_at = none)" filter="new" />}
+            element={
+              <WalletsPage
+                title="Новые кошельки"
+                subtitle="Кошельки которые еще не пополнены."
+                filter="new"
+                compactView
+                alignCenter
+                showRefresh={false}
+                actionButtons={[
+                  { label: "Пополнить", variant: "default" },
+                  { label: "Баланс", variant: "outline" },
+                  { label: "Удалить", variant: "destructive" },
+                ]}
+              />
+            }
           />
           <Route
             path="/no-sol"
-            element={<WalletsPage title="Нет SOL (empty_sol = true)" filter="no-sol" />}
+            element={
+              <WalletsPage
+                title="Нет SOL"
+                subtitle="Кошельки на которых кончился SOL."
+                filter="no-sol"
+                compactView
+                alignCenter
+                showRefresh={false}
+                topUpMode="sol-only"
+                actionButtons={[
+                  { label: "Пополнить", variant: "default" },
+                  { label: "Баланс", variant: "outline" },
+                  { label: "Удалить", variant: "destructive" },
+                ]}
+              />
+            }
           />
           <Route
             path="/no-token"
-            element={<WalletsPage title="Нет Токена (empty_token = true)" filter="no-token" />}
+            element={
+              <WalletsPage
+                title="Нет Токена"
+                subtitle="Кошельки на которых кончился токен."
+                filter="no-token"
+                compactView
+                alignCenter
+                showRefresh={false}
+                topUpMode="token-only"
+                actionButtons={[
+                  { label: "Пополнить", variant: "default" },
+                  { label: "Баланс", variant: "outline" },
+                  { label: "Удалить", variant: "destructive" },
+                ]}
+              />
+            }
           />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />

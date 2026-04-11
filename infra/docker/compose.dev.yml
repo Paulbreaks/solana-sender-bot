@@ -75,20 +75,6 @@ services:
 
   phpmyadmin:
     image: phpmyadmin:latest
-    command:
-      - sh
-      - -ec
-      - |
-        if [ "${PHPMYADMIN_ALLOW_NO_PASSWORD:-false}" = "true" ]; then
-          mkdir -p /etc/phpmyadmin/conf.d
-          cat > /etc/phpmyadmin/conf.d/99-auth-mode.php <<'EOF'
-        <?php
-        $$cfg['Servers'][1]['auth_type'] = 'config';
-        $$cfg['Servers'][1]['user'] = getenv('MYSQL_USER') ?: 'usdtx';
-        $$cfg['Servers'][1]['password'] = getenv('MYSQL_PASSWORD') ?: 'usdtx';
-        EOF
-        fi
-        exec /docker-entrypoint.sh apache2-foreground
     ports:
       - "${PHPMYADMIN_PORT:-48086}:80"
     env_file:
@@ -96,19 +82,13 @@ services:
     environment:
       PMA_HOST: mysql
       PMA_PORT: 3306
-      PMA_USER: ${MYSQL_USER:-usdtx}
-      PMA_PASSWORD: ${MYSQL_PASSWORD:-usdtx}
+      PMA_USER: usdtx
+      PMA_PASSWORD: Ggyt4hgkgjhg344jhgjh3jh
       PMA_PMADB: phpmyadmin
       PMA_CONTROLUSER: pma
       PMA_CONTROLPASS: ${PMA_CONTROLPASS:-pma_pass}
-      PMA_VERBOSE: ${PMA_VERBOSE:-}
-      PMA_SSL: ${PMA_SSL:-}
-      PMA_SSL_VERIFY: ${PMA_SSL_VERIFY:-}
-      PMA_SSL_CA: ${PMA_SSL_CA:-}
-      PMA_SSL_KEY: ${PMA_SSL_KEY:-}
-      PMA_SSL_CERT: ${PMA_SSL_CERT:-}
-      PHPMYADMIN_ALLOW_NO_PASSWORD: ${PHPMYADMIN_ALLOW_NO_PASSWORD:-false}
-      PMA_ALLOW_NO_PASSWORD: ${PHPMYADMIN_ALLOW_NO_PASSWORD:-false}
+      PHPMYADMIN_ALLOW_NO_PASSWORD: "true"
+      PMA_ALLOW_NO_PASSWORD: "true"
     depends_on:
       - mysql
 
