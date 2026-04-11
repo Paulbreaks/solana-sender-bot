@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { BrowserRouter, NavLink, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, NavLink, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -54,12 +54,24 @@ type WalletBalanceResponse = {
   tokens: WalletBalanceToken[];
 };
 
+type AdminWalletItem = {
+  id: number;
+  pubkey: string;
+};
+
 type SettingsResponse = {
   id: number;
   status: "on" | "off";
   timeSec: number;
   minAmount: number;
   maxAmount: number;
+};
+
+type TransferResponse = {
+  success: boolean;
+  message: string;
+  signature: string | null;
+  errorCode?: "INSUFFICIENT_SOL_BALANCE" | "INSUFFICIENT_TOKEN_BALANCE" | "RPC_ERROR" | null;
 };
 
 type WalletFilter = "working" | "new" | "no-sol" | "no-token";
@@ -110,6 +122,7 @@ function WalletsPage({
   }>;
   topUpMode?: "both" | "sol-only" | "token-only";
 }) {
+  const navigate = useNavigate();
   const [items, setItems] = useState<Wallet[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -240,7 +253,7 @@ function WalletsPage({
       setIsGenerateOpen(false);
       setGenerateCount("100");
       setPage(1);
-      await load();
+      navigate("/new-wallets");
     } catch {
       setGenerateError("Не удалось создать кошельки");
     } finally {
@@ -386,7 +399,7 @@ function WalletsPage({
                 Создать кошельки
               </Button>
             ) : null}
-            {!showGenerateButton && showRefresh ? (
+            {showRefresh ? (
               <Button variant="outline" onClick={() => void load()}>
                 Обновить
               </Button>
@@ -619,7 +632,7 @@ function WalletsPage({
             <DialogHeader>
               <DialogTitle>Баланс кошелька</DialogTitle>
               <DialogDescription>
-                SOL и токены из таблицы token.
+                SOL и наши токены.
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-3">
@@ -662,33 +675,19 @@ function WalletsPage({
                       <span className="font-medium">{balanceData.sol}</span>
                     </p>
                   </div>
-                  <div className="overflow-x-auto rounded-md border">
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>Symbol</TableHead>
-                          <TableHead>Mint</TableHead>
-                          <TableHead className="text-right">Balance</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {balanceData.tokens.length === 0 ? (
-                          <TableRow>
-                            <TableCell colSpan={3} className="text-center text-muted-foreground">
-                              В таблице token пока нет записей
-                            </TableCell>
-                          </TableRow>
-                        ) : (
-                          balanceData.tokens.map((token) => (
-                            <TableRow key={token.pubkey}>
-                              <TableCell>{token.symbol}</TableCell>
-                              <TableCell className="font-mono text-xs">{token.pubkey}</TableCell>
-                              <TableCell className="text-right">{token.amount}</TableCell>
-                            </TableRow>
-                          ))
-                        )}
-                      </TableBody>
-                    </Table>
+                  <div className="rounded-md border px-3 py-2">
+                    {balanceData.tokens.length === 0 ? (
+                      <p className="text-sm text-muted-foreground">В таблице token пока нет записей</p>
+                    ) : (
+                      <div className="space-y-1">
+                        {balanceData.tokens.map((token) => (
+                          <p key={token.pubkey} className="text-sm">
+                            <span className="text-muted-foreground">{token.symbol}:</span>{" "}
+                            <span className="font-medium">{token.amount}</span>
+                          </p>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
               ) : null}
@@ -852,6 +851,16 @@ function WalletsPage({
 }
 
 function SettingsPage() {
+  const [adminWallet, setAdminWallet] = useState<AdminWalletItem | null>(null);
+  const [adminWalletLoading, setAdminWalletLoading] = useState(false);
+  const [adminWalletError, setAdminWalletError] = useState<string | null>(null);
+  const [adminWalletSuccess, setAdminWalletSuccess] = useState<string | null>(null);
+  const [adminWalletDeleteOpen, setAdminWalletDeleteOpen] = useState(false);
+  const [adminWalletBalanceData, setAdminWalletBalanceData] = useState<WalletBalanceResponse | null>(null);
+  const [adminWalletBalanceOpen, setAdminWalletBalanceOpen] = useState(false);
+  const [adminWalletBalanceLoading, setAdminWalletBalanceLoading] = useState(false);
+  const [adminWalletBalanceError, setAdminWalletBalanceError] = useState<string | null>(null);
+  const [adminWalletCopied, setAdminWalletCopied] = useState(false);
   const [tokens, setTokens] = useState<Array<{ pubkey: string; symbol: string; decimal: string }>>(
     []
   );
@@ -873,13 +882,15 @@ function SettingsPage() {
       setLoading(true);
       setError(null);
       setTokensError(null);
+      setAdminWalletError(null);
       try {
-        const [settingsResponse, tokensResponse] = await Promise.all([
+        const [settingsResponse, tokensResponse, adminWalletResponse] = await Promise.all([
           fetch(apiUrl("/api/settings")),
           fetch(apiUrl("/api/settings/tokens")),
+          fetch(apiUrl("/api/settings/admin-wallet")),
         ]);
 
-        if (!settingsResponse.ok || !tokensResponse.ok) {
+        if (!settingsResponse.ok || !tokensResponse.ok || !adminWalletResponse.ok) {
           throw new Error("Load failed");
         }
 
@@ -892,10 +903,14 @@ function SettingsPage() {
         const tokensPayload = (await tokensResponse.json()) as {
           items: Array<{ pubkey: string; symbol: string; decimal: number }>;
         };
+        const adminWalletPayload = (await adminWalletResponse.json()) as {
+          item: AdminWalletItem | null;
+        };
         setStatus(payload.status === "on");
         setTimeSec(String(payload.timeSec));
         setMinAmount(String(payload.minAmount));
         setMaxAmount(String(payload.maxAmount));
+        setAdminWallet(adminWalletPayload.item ?? null);
         setTokens(
           (tokensPayload.items ?? []).map((item) => ({
             pubkey: item.pubkey,
@@ -1049,6 +1064,81 @@ function SettingsPage() {
     await persistTokens(tokens, "Токены сохранены.");
   };
 
+  const createAdminWallet = async () => {
+    setAdminWalletLoading(true);
+    setAdminWalletError(null);
+    setAdminWalletSuccess(null);
+    try {
+      const response = await fetch(apiUrl("/api/settings/admin-wallet"), {
+        method: "POST"
+      });
+      if (!response.ok) {
+        throw new Error(`Create admin wallet failed: ${response.status}`);
+      }
+      const payload = (await response.json()) as AdminWalletItem;
+      setAdminWallet(payload);
+      setAdminWalletSuccess("Кошелек админа создан.");
+    } catch {
+      setAdminWalletError("Не удалось создать кошелек админа.");
+    } finally {
+      setAdminWalletLoading(false);
+    }
+  };
+
+  const deleteAdminWallet = async () => {
+    if (!adminWallet) return;
+    setAdminWalletLoading(true);
+    setAdminWalletError(null);
+    setAdminWalletSuccess(null);
+    try {
+      const response = await fetch(apiUrl(`/api/settings/admin-wallet/${adminWallet.id}`), {
+        method: "DELETE"
+      });
+      if (!response.ok) {
+        throw new Error(`Delete admin wallet failed: ${response.status}`);
+      }
+      setAdminWallet(null);
+      setAdminWalletDeleteOpen(false);
+      setAdminWalletSuccess("Кошелек админа удален.");
+    } catch {
+      setAdminWalletError("Не удалось удалить кошелек админа.");
+    } finally {
+      setAdminWalletLoading(false);
+    }
+  };
+
+  const openAdminWalletBalance = async () => {
+    if (!adminWallet) return;
+    setAdminWalletBalanceOpen(true);
+    setAdminWalletBalanceLoading(true);
+    setAdminWalletBalanceError(null);
+    setAdminWalletBalanceData(null);
+    setAdminWalletCopied(false);
+    try {
+      const response = await fetch(apiUrl(`/api/settings/admin-wallet/${adminWallet.id}/balance`));
+      if (!response.ok) {
+        throw new Error(`Load admin wallet balance failed: ${response.status}`);
+      }
+      const payload = (await response.json()) as WalletBalanceResponse;
+      setAdminWalletBalanceData(payload);
+    } catch {
+      setAdminWalletBalanceError("Не удалось загрузить баланс кошелька админа.");
+    } finally {
+      setAdminWalletBalanceLoading(false);
+    }
+  };
+
+  const copyAdminWalletAddress = async () => {
+    if (!adminWallet) return;
+    try {
+      await navigator.clipboard.writeText(adminWallet.pubkey);
+      setAdminWalletCopied(true);
+      setTimeout(() => setAdminWalletCopied(false), 1500);
+    } catch {
+      setAdminWalletCopied(false);
+    }
+  };
+
   const confirmDeleteToken = async () => {
     if (tokenDeleteIndex === null) return;
     const nextTokens = tokens.filter((_, idx) => idx !== tokenDeleteIndex);
@@ -1074,8 +1164,8 @@ function SettingsPage() {
           <>
             <div className="flex items-center justify-between rounded-md border px-3 py-2">
               <div>
-                <p className="text-sm font-medium">Статус</p>
-                <p className="text-xs text-muted-foreground">{status ? "on" : "off"}</p>
+                <p className="text-sm font-medium">Выключатель</p>
+                <p className="text-xs text-muted-foreground">{status ? "Включен" : "Выключен"}</p>
               </div>
               <Switch
                 checked={status}
@@ -1136,6 +1226,74 @@ function SettingsPage() {
               <Button onClick={() => void save()} disabled={saving}>
                 {saving ? "Сохраняем..." : "Сохранить"}
               </Button>
+            </div>
+
+            <div className="mt-4 space-y-3 rounded-md border p-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-medium">Кошелек админа</p>
+                  <p className="text-xs text-muted-foreground">Основной рабочий кошелек администратора.</p>
+                </div>
+                {!adminWallet ? (
+                  <Button onClick={() => void createAdminWallet()} disabled={adminWalletLoading}>
+                    {adminWalletLoading ? "Создаем..." : "Создать"}
+                  </Button>
+                ) : (
+                  <div className="flex gap-2">
+                    <Button
+                      variant="outline"
+                      onClick={() => void openAdminWalletBalance()}
+                      disabled={adminWalletLoading}
+                    >
+                      Баланс
+                    </Button>
+                    <Button
+                      variant="destructive"
+                      onClick={() => setAdminWalletDeleteOpen(true)}
+                      disabled={adminWalletLoading}
+                    >
+                      Удалить
+                    </Button>
+                  </div>
+                )}
+              </div>
+
+              {adminWallet ? (
+                <div className="rounded-md border px-3 py-2">
+                  <p className="text-sm font-medium">Адрес</p>
+                  <div className="mt-1 flex items-start gap-2">
+                    <code className="min-w-0 flex-1 break-all text-xs md:text-sm">{adminWallet.pubkey}</code>
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="outline"
+                      className="shrink-0"
+                      onClick={() => void copyAdminWalletAddress()}
+                      aria-label="Скопировать адрес кошелька админа"
+                    >
+                      <Copy className="h-4 w-4" />
+                    </Button>
+                  </div>
+                  {adminWalletCopied ? (
+                    <p className="mt-1 text-xs text-muted-foreground">Скопировано</p>
+                  ) : null}
+                </div>
+              ) : (
+                <div className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
+                  Кошелек админа не создан.
+                </div>
+              )}
+
+              {adminWalletError ? (
+                <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                  {adminWalletError}
+                </div>
+              ) : null}
+              {adminWalletSuccess ? (
+                <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-700">
+                  {adminWalletSuccess}
+                </div>
+              ) : null}
             </div>
 
             <div className="mt-4 space-y-3 rounded-md border p-3">
@@ -1273,8 +1431,512 @@ function SettingsPage() {
                 </DialogFooter>
               </DialogContent>
             </Dialog>
+
+            <Dialog
+              open={adminWalletDeleteOpen}
+              onOpenChange={(open) => {
+                if (!open) {
+                  setAdminWalletDeleteOpen(false);
+                }
+              }}
+            >
+              <DialogContent className="sm:max-w-md">
+                <DialogHeader>
+                  <DialogTitle>Удалить кошелек админа</DialogTitle>
+                  <DialogDescription>
+                    Подтверди удаление кошелька админа.
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="rounded-md border px-3 py-2 text-sm">
+                  <p className="font-medium">ID: {adminWallet?.id ?? "-"}</p>
+                  <p className="break-all font-mono text-xs text-muted-foreground">
+                    {adminWallet?.pubkey ?? "-"}
+                  </p>
+                </div>
+                <DialogFooter>
+                  <Button
+                    variant="outline"
+                    onClick={() => setAdminWalletDeleteOpen(false)}
+                    disabled={adminWalletLoading}
+                  >
+                    Отмена
+                  </Button>
+                  <Button variant="destructive" onClick={() => void deleteAdminWallet()} disabled={adminWalletLoading}>
+                    {adminWalletLoading ? "Удаляем..." : "Удалить"}
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+
+            <Dialog
+              open={adminWalletBalanceOpen}
+              onOpenChange={(open) => {
+                if (!open) {
+                  setAdminWalletBalanceOpen(false);
+                  setAdminWalletBalanceData(null);
+                  setAdminWalletBalanceError(null);
+                  setAdminWalletBalanceLoading(false);
+                }
+              }}
+            >
+              <DialogContent className="sm:max-w-md">
+                <DialogHeader>
+                  <DialogTitle>Баланс кошелька</DialogTitle>
+                  <DialogDescription>SOL и токены из таблицы token.</DialogDescription>
+                </DialogHeader>
+                <div className="space-y-3">
+                  <div>
+                    <Label>Адрес кошелька</Label>
+                    <div className="mt-1 rounded-md border px-3 py-2">
+                      <code className="break-all text-xs md:text-sm">
+                        {adminWalletBalanceData?.pubkey ?? adminWallet?.pubkey ?? "-"}
+                      </code>
+                    </div>
+                  </div>
+                  {adminWalletBalanceLoading ? (
+                    <div className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
+                      Загрузка баланса...
+                    </div>
+                  ) : null}
+                  {adminWalletBalanceError ? (
+                    <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                      {adminWalletBalanceError}
+                    </div>
+                  ) : null}
+                  {adminWalletBalanceData ? (
+                    <div className="space-y-3">
+                      <div className="rounded-md border px-3 py-2">
+                        <p className="text-sm">
+                          <span className="text-muted-foreground">SOL:</span>{" "}
+                          <span className="font-medium">{adminWalletBalanceData.sol}</span>
+                        </p>
+                      </div>
+                      <div className="rounded-md border px-3 py-2">
+                        {adminWalletBalanceData.tokens.length === 0 ? (
+                          <p className="text-sm text-muted-foreground">В таблице token пока нет записей</p>
+                        ) : (
+                          <div className="space-y-1">
+                            {adminWalletBalanceData.tokens.map((token) => (
+                              <p key={token.pubkey} className="text-sm">
+                                <span className="text-muted-foreground">{token.symbol}:</span>{" "}
+                                <span className="font-medium">{token.amount}</span>
+                              </p>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+                <DialogFooter>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setAdminWalletBalanceOpen(false);
+                      setAdminWalletBalanceData(null);
+                      setAdminWalletBalanceError(null);
+                    }}
+                  >
+                    Закрыть
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
           </>
         ) : null}
+      </CardContent>
+    </Card>
+  );
+}
+
+function TestsPage() {
+  const [adminWallet, setAdminWallet] = useState<AdminWalletItem | null>(null);
+  const [balanceData, setBalanceData] = useState<WalletBalanceResponse | null>(null);
+  const [wallets, setWallets] = useState<Wallet[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [working, setWorking] = useState(false);
+  const [isTransferOpen, setIsTransferOpen] = useState(false);
+  const [targetWalletId, setTargetWalletId] = useState("");
+  const [asset, setAsset] = useState<"sol" | "token">("sol");
+  const [transferAmount, setTransferAmount] = useState("0.001");
+  const [transferLoading, setTransferLoading] = useState(false);
+  const [transferResult, setTransferResult] = useState<TransferResponse | null>(null);
+  const [transferResultOpen, setTransferResultOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [balanceOpen, setBalanceOpen] = useState(false);
+
+  const load = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [adminWalletResponse, walletsResponse] = await Promise.all([
+        fetch(apiUrl("/api/settings/admin-wallet")),
+        fetch(apiUrl("/api/wallets?filter=working")),
+      ]);
+
+      if (!adminWalletResponse.ok || !walletsResponse.ok) {
+        throw new Error("Load failed");
+      }
+
+      const adminWalletPayload = (await adminWalletResponse.json()) as { item: AdminWalletItem | null };
+      const walletsPayload = (await walletsResponse.json()) as { items: Wallet[] };
+      const nextAdminWallet = adminWalletPayload.item ?? null;
+      const nextWallets = walletsPayload.items ?? [];
+
+      setAdminWallet(nextAdminWallet);
+      setWallets(nextWallets);
+
+      if (nextWallets.length > 0) {
+        setTargetWalletId(String(nextWallets[0].id));
+      }
+
+      if (nextAdminWallet) {
+        const balanceResponse = await fetch(apiUrl(`/api/settings/admin-wallet/${nextAdminWallet.id}/balance`));
+        if (balanceResponse.ok) {
+          const balancePayload = (await balanceResponse.json()) as WalletBalanceResponse;
+          setBalanceData(balancePayload);
+        } else {
+          setBalanceData(null);
+        }
+      } else {
+        setBalanceData(null);
+      }
+    } catch {
+      setError("Не удалось загрузить данные для тестов.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const createAdminWallet = async () => {
+    setWorking(true);
+    setError(null);
+    try {
+      const response = await fetch(apiUrl("/api/settings/admin-wallet"), { method: "POST" });
+      if (!response.ok) {
+        throw new Error("Create failed");
+      }
+      await load();
+    } catch {
+      setError("Не удалось создать кошелек админа.");
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const deleteAdminWallet = async () => {
+    if (!adminWallet) return;
+    setWorking(true);
+    setError(null);
+    try {
+      const response = await fetch(apiUrl(`/api/settings/admin-wallet/${adminWallet.id}`), {
+        method: "DELETE"
+      });
+      if (!response.ok) {
+        throw new Error("Delete failed");
+      }
+      setDeleteOpen(false);
+      await load();
+    } catch {
+      setError("Не удалось удалить кошелек админа.");
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const submitTransfer = async () => {
+    const walletId = Number.parseInt(targetWalletId, 10);
+    const amount = Number.parseFloat(transferAmount);
+
+    const showTransferResult = (result: TransferResponse) => {
+      setTransferResult(result);
+      setIsTransferOpen(false);
+      setTransferResultOpen(true);
+    };
+
+    if (!Number.isFinite(walletId) || walletId < 1) {
+      showTransferResult({
+        success: false,
+        message: "Укажи корректный ID кошелька.",
+        signature: null
+      });
+      return;
+    }
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+      showTransferResult({
+        success: false,
+        message: "Укажи корректную сумму больше 0.",
+        signature: null
+      });
+      return;
+    }
+
+    setTransferLoading(true);
+
+    try {
+      const response = await fetch(apiUrl("/api/settings/tests/transfer"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          walletId,
+          asset,
+          amount
+        })
+      });
+
+      if (!response.ok) {
+        const payload = (await response.json()) as { message?: string };
+        throw new Error(payload.message ?? "Transfer failed");
+      }
+
+      const payload = (await response.json()) as TransferResponse;
+      if (payload.success) {
+        await load();
+      }
+      showTransferResult(payload);
+    } catch (e) {
+      showTransferResult({
+        success: false,
+        message: e instanceof Error ? e.message : "Transfer failed",
+        signature: null
+      });
+    } finally {
+      setTransferLoading(false);
+    }
+  };
+
+  return (
+    <Card className="border-border/70 shadow-sm">
+      <CardHeader>
+        <CardTitle>Тесты</CardTitle>
+        <CardDescription>Тестовые действия для SDK эндпоинтов.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {loading ? (
+          <div className="rounded-md border px-3 py-2 text-sm text-muted-foreground">Загрузка...</div>
+        ) : null}
+        {error ? (
+          <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            {error}
+          </div>
+        ) : null}
+
+        <div className="space-y-3 rounded-md border p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-sm font-medium">Кошелек админа</p>
+              <p className="text-xs text-muted-foreground">Перевод SOL или токена в выбранный рабочий кошелек.</p>
+            </div>
+            {!adminWallet ? (
+              <Button onClick={() => void createAdminWallet()} disabled={working}>
+                {working ? "Создаем..." : "Создать"}
+              </Button>
+            ) : (
+              <div className="flex gap-2">
+                <Button variant="outline" onClick={() => setBalanceOpen(true)}>
+                  Баланс
+                </Button>
+                <Button
+                  onClick={() => {
+                    setAsset("sol");
+                    setTransferAmount("0.001");
+                    setTransferResult(null);
+                    setIsTransferOpen(true);
+                  }}
+                >
+                  Перевести
+                </Button>
+                <Button variant="destructive" onClick={() => setDeleteOpen(true)} disabled={working}>
+                  Удалить
+                </Button>
+              </div>
+            )}
+          </div>
+
+          {adminWallet ? (
+            <div className="rounded-md border px-3 py-2">
+              <p className="text-sm font-medium">Адрес</p>
+              <code className="mt-1 block break-all text-xs md:text-sm">{adminWallet.pubkey}</code>
+            </div>
+          ) : (
+            <div className="rounded-md border px-3 py-2 text-sm text-muted-foreground">Кошелек админа не создан.</div>
+          )}
+
+          {balanceData ? (
+            <div className="rounded-md border px-3 py-2">
+              <p className="text-sm">
+                <span className="text-muted-foreground">SOL:</span>{" "}
+                <span className="font-medium">{balanceData.sol}</span>
+              </p>
+              {balanceData.tokens.map((token) => (
+                <p key={token.pubkey} className="text-sm">
+                  <span className="text-muted-foreground">{token.symbol}:</span>{" "}
+                  <span className="font-medium">{token.amount}</span>
+                </p>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        <Dialog
+          open={isTransferOpen}
+          onOpenChange={(open) => {
+            setIsTransferOpen(open);
+            if (!open) {
+              setTransferResult(null);
+            }
+          }}
+        >
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Перевести</DialogTitle>
+              <DialogDescription>
+                Выбери кошелек по ID и актив для перевода из кошелька админа.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-3">
+              <div className="space-y-2">
+                <Label htmlFor="transfer-wallet-id">ID кошелька</Label>
+                <Input
+                  id="transfer-wallet-id"
+                  type="number"
+                  min={1}
+                  value={targetWalletId}
+                  onChange={(event) => setTargetWalletId(event.currentTarget.value)}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="transfer-asset">Что переводим</Label>
+                <select
+                  id="transfer-asset"
+                  value={asset}
+                  onChange={(event) => {
+                    const nextAsset = event.currentTarget.value as "sol" | "token";
+                    setAsset(nextAsset);
+                    setTransferAmount(nextAsset === "sol" ? "0.001" : "1");
+                  }}
+                  className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs"
+                >
+                  <option value="sol">SOL</option>
+                  <option value="token">Кастомный токен</option>
+                </select>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="transfer-amount">Сумма</Label>
+                <Input
+                  id="transfer-amount"
+                  type="number"
+                  min={0}
+                  step={asset === "sol" ? "0.000001" : "0.000001"}
+                  value={transferAmount}
+                  onChange={(event) => setTransferAmount(event.currentTarget.value)}
+                />
+              </div>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setIsTransferOpen(false)} disabled={transferLoading}>
+                Отмена
+              </Button>
+              <Button onClick={() => void submitTransfer()} disabled={transferLoading}>
+                {transferLoading ? "Выполняем..." : "Выполнить"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={transferResultOpen} onOpenChange={setTransferResultOpen}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>{transferResult?.success ? "Успешно" : "Ошибка"}</DialogTitle>
+              <DialogDescription>Результат выполнения перевода.</DialogDescription>
+            </DialogHeader>
+            <div
+              className={cn(
+                "rounded-md border px-3 py-2 text-sm",
+                transferResult?.success
+                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700"
+                  : "border-destructive/30 bg-destructive/10 text-destructive"
+              )}
+            >
+              <p>{transferResult?.message ?? "Нет ответа"}</p>
+              {transferResult?.signature ? (
+                <p className="mt-1 break-all text-xs">{transferResult.signature}</p>
+              ) : null}
+            </div>
+            <DialogFooter>
+              <Button
+                onClick={() => {
+                  setTransferResultOpen(false);
+                }}
+              >
+                ОК
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Удалить кошелек админа</DialogTitle>
+              <DialogDescription>Подтверди удаление кошелька админа.</DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setDeleteOpen(false)} disabled={working}>
+                Отмена
+              </Button>
+              <Button variant="destructive" onClick={() => void deleteAdminWallet()} disabled={working}>
+                {working ? "Удаляем..." : "Удалить"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={balanceOpen} onOpenChange={setBalanceOpen}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Баланс кошелька</DialogTitle>
+              <DialogDescription>SOL и токены из таблицы token.</DialogDescription>
+            </DialogHeader>
+            {balanceData ? (
+              <div className="space-y-3">
+                <div className="rounded-md border px-3 py-2">
+                  <p className="text-sm">
+                    <span className="text-muted-foreground">SOL:</span>{" "}
+                    <span className="font-medium">{balanceData.sol}</span>
+                  </p>
+                </div>
+                <div className="rounded-md border px-3 py-2">
+                  {balanceData.tokens.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">В таблице token пока нет записей</p>
+                  ) : (
+                    <div className="space-y-1">
+                      {balanceData.tokens.map((token) => (
+                        <p key={token.pubkey} className="text-sm">
+                          <span className="text-muted-foreground">{token.symbol}:</span>{" "}
+                          <span className="font-medium">{token.amount}</span>
+                        </p>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-md border px-3 py-2 text-sm text-muted-foreground">Нет данных баланса</div>
+            )}
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setBalanceOpen(false)}>
+                Закрыть
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </CardContent>
     </Card>
   );
@@ -1363,6 +2025,7 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
       { to: "/new-wallets", label: "Новые" },
       { to: "/no-sol", label: "Нет SOL" },
       { to: "/no-token", label: "Нет Токена" },
+      { to: "/tests", label: "Тесты" },
       { to: "/settings", label: "Настройки" },
     ],
     [],
@@ -1428,7 +2091,6 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
                 filter="new"
                 compactView
                 alignCenter
-                showRefresh={false}
                 actionButtons={[
                   { label: "Пополнить", variant: "default" },
                   { label: "Баланс", variant: "outline" },
@@ -1446,7 +2108,6 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
                 filter="no-sol"
                 compactView
                 alignCenter
-                showRefresh={false}
                 topUpMode="sol-only"
                 actionButtons={[
                   { label: "Пополнить", variant: "default" },
@@ -1465,7 +2126,6 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
                 filter="no-token"
                 compactView
                 alignCenter
-                showRefresh={false}
                 topUpMode="token-only"
                 actionButtons={[
                   { label: "Пополнить", variant: "default" },
@@ -1475,6 +2135,7 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
               />
             }
           />
+          <Route path="/tests" element={<TestsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

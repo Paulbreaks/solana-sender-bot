@@ -1,4 +1,14 @@
 import type { FastifyInstance } from "fastify";
+import { createHash } from "node:crypto";
+import fernet from "fernet";
+import {
+  generateSolanaWallet,
+  getWalletBalances,
+  SdkTransferError,
+  transferSol,
+  transferSplToken
+} from "@usdtx/sol-sdk";
+import { env } from "../../config/env.js";
 
 type SettingsResponse = {
   id: number;
@@ -7,6 +17,86 @@ type SettingsResponse = {
   minAmount: number;
   maxAmount: number;
 };
+
+function toUrlSafeBase64(value: Buffer): string {
+  return value
+    .toString("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "");
+}
+
+function normalizeFernetKey(rawKey: string): string {
+  try {
+    // eslint-disable-next-line no-new
+    new fernet.Secret(rawKey);
+    return rawKey;
+  } catch {
+    return toUrlSafeBase64(createHash("sha256").update(rawKey).digest());
+  }
+}
+
+const secret = new fernet.Secret(normalizeFernetKey(env.FERNET_KEY));
+
+function encryptPrivateKey(secretKeyBase64: string): string {
+  const token = new fernet.Token({
+    secret,
+    time: Date.now()
+  });
+  return token.encode(secretKeyBase64);
+}
+
+function decryptPrivateKey(encrypted: string): string {
+  const token = new fernet.Token({
+    secret,
+    token: encrypted,
+    ttl: 0
+  });
+  return token.decode();
+}
+
+function formatRawAmount(raw: string, decimals: number): string {
+  const negative = raw.startsWith("-");
+  const digits = negative ? raw.slice(1) : raw;
+  const padded = digits.padStart(decimals + 1, "0");
+  const splitAt = padded.length - decimals;
+  const intPart = padded.slice(0, splitAt);
+  const fracPart = padded.slice(splitAt).replace(/0+$/g, "");
+  const value = fracPart.length > 0 ? `${intPart}.${fracPart}` : intPart;
+  return negative ? `-${value}` : value;
+}
+
+function toRawAmountString(units: number, decimals: number): string | null {
+  if (!Number.isFinite(units) || units <= 0) {
+    return null;
+  }
+
+  const amountText = units.toString();
+  if (amountText.includes("e") || amountText.includes("E")) {
+    return null;
+  }
+
+  const [intPart, fracPart = ""] = amountText.split(".");
+  if (fracPart.length > decimals) {
+    return null;
+  }
+
+  const raw = `${intPart}${fracPart.padEnd(decimals, "0")}`.replace(/^0+(?=\d)/, "");
+  return raw.length > 0 ? raw : "0";
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(() => reject(new Error("RPC timeout")), timeoutMs);
+  });
+
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+}
 
 function toResponse(setting: {
   id: number;
@@ -25,6 +115,369 @@ function toResponse(setting: {
 }
 
 export default async function settingsRoutes(app: FastifyInstance) {
+  app.get(
+    "/admin-wallet",
+    {
+      schema: {
+        tags: ["settings"],
+        response: {
+          200: {
+            type: "object",
+            properties: {
+              item: {
+                anyOf: [
+                  {
+                    type: "null"
+                  },
+                  {
+                    type: "object",
+                    properties: {
+                      id: { type: "integer" },
+                      pubkey: { type: "string" }
+                    },
+                    required: ["id", "pubkey"]
+                  }
+                ]
+              }
+            },
+            required: ["item"]
+          }
+        }
+      }
+    },
+    async () => {
+      const item = await app.prisma.adminWallet.findFirst({
+        orderBy: { id: "asc" },
+        select: { id: true, pubkey: true }
+      });
+      return { item };
+    }
+  );
+
+  app.post(
+    "/admin-wallet",
+    {
+      schema: {
+        tags: ["settings"],
+        response: {
+          200: {
+            type: "object",
+            properties: {
+              id: { type: "integer" },
+              pubkey: { type: "string" }
+            },
+            required: ["id", "pubkey"]
+          }
+        }
+      }
+    },
+    async () => {
+      const existing = await app.prisma.adminWallet.findFirst({
+        orderBy: { id: "asc" },
+        select: { id: true, pubkey: true }
+      });
+      if (existing) {
+        return existing;
+      }
+
+      const wallet = generateSolanaWallet();
+      const created = await app.prisma.adminWallet.create({
+        data: {
+          pubkey: wallet.pubkey,
+          encryptedPrivatekey: encryptPrivateKey(wallet.secretKeyBase64)
+        },
+        select: { id: true, pubkey: true }
+      });
+
+      return created;
+    }
+  );
+
+  app.delete(
+    "/admin-wallet/:id",
+    {
+      schema: {
+        tags: ["settings"],
+        params: {
+          type: "object",
+          properties: {
+            id: { type: "string", pattern: "^[1-9][0-9]*$" }
+          },
+          required: ["id"]
+        },
+        response: {
+          200: {
+            type: "object",
+            properties: {
+              deleted: { type: "boolean" }
+            },
+            required: ["deleted"]
+          },
+          404: {
+            type: "object",
+            properties: {
+              message: { type: "string" }
+            },
+            required: ["message"]
+          }
+        }
+      }
+    },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      const adminWalletId = Number.parseInt(id, 10);
+
+      const existing = await app.prisma.adminWallet.findUnique({
+        where: { id: adminWalletId },
+        select: { id: true }
+      });
+
+      if (!existing) {
+        return reply.code(404).send({ message: "Admin wallet not found" });
+      }
+
+      await app.prisma.adminWallet.delete({ where: { id: adminWalletId } });
+      return { deleted: true };
+    }
+  );
+
+  app.get(
+    "/admin-wallet/:id/balance",
+    {
+      schema: {
+        tags: ["settings"],
+        params: {
+          type: "object",
+          properties: {
+            id: { type: "string", pattern: "^[1-9][0-9]*$" }
+          },
+          required: ["id"]
+        },
+        response: {
+          200: {
+            type: "object",
+            properties: {
+              walletId: { type: "integer" },
+              pubkey: { type: "string" },
+              sol: { type: "number" },
+              tokens: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    pubkey: { type: "string" },
+                    symbol: { type: "string" },
+                    decimal: { type: "integer" },
+                    amount: { type: "string" }
+                  },
+                  required: ["pubkey", "symbol", "decimal", "amount"]
+                }
+              }
+            },
+            required: ["walletId", "pubkey", "sol", "tokens"]
+          },
+          404: {
+            type: "object",
+            properties: {
+              message: { type: "string" }
+            },
+            required: ["message"]
+          }
+        }
+      }
+    },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      const adminWalletId = Number.parseInt(id, 10);
+
+      const wallet = await app.prisma.adminWallet.findUnique({
+        where: { id: adminWalletId },
+        select: { id: true, pubkey: true }
+      });
+
+      if (!wallet) {
+        return reply.code(404).send({ message: "Admin wallet not found" });
+      }
+
+      const tokensFromDb = await app.prisma.token.findMany({
+        orderBy: { createdAt: "asc" },
+        select: {
+          pubkey: true,
+          symbol: true,
+          decimal: true
+        }
+      }) as Array<{
+        pubkey: string;
+        symbol: string;
+        decimal: number;
+      }>;
+
+      const balances = await getWalletBalances({
+        rpcUrl: env.SOLANA_RPC_URL,
+        ownerPubkey: wallet.pubkey,
+        mintPubkeys: tokensFromDb.map((item: { pubkey: string }) => item.pubkey)
+      });
+
+      return {
+        walletId: wallet.id,
+        pubkey: wallet.pubkey,
+        sol: balances.sol,
+        tokens: tokensFromDb.map((item: { pubkey: string; symbol: string; decimal: number }) => {
+          const balance = balances.tokens.find((token) => token.mint === item.pubkey);
+          return {
+            pubkey: item.pubkey,
+            symbol: item.symbol,
+            decimal: item.decimal,
+            amount: formatRawAmount(balance?.amountRaw ?? "0", item.decimal)
+          };
+        })
+      };
+    }
+  );
+
+  app.post(
+    "/tests/transfer",
+    {
+      schema: {
+        tags: ["settings"],
+        body: {
+          type: "object",
+          properties: {
+            walletId: { type: "integer", minimum: 1 },
+            asset: { type: "string", enum: ["sol", "token"] },
+            amount: { type: "number", minimum: 0 }
+          },
+          required: ["walletId", "asset", "amount"]
+        },
+        response: {
+          200: {
+            type: "object",
+            properties: {
+              success: { type: "boolean" },
+              message: { type: "string" },
+              signature: { anyOf: [{ type: "string" }, { type: "null" }] },
+              errorCode: { anyOf: [{ type: "string" }, { type: "null" }] }
+            },
+            required: ["success", "message", "signature", "errorCode"]
+          },
+          400: {
+            type: "object",
+            properties: {
+              message: { type: "string" }
+            },
+            required: ["message"]
+          },
+          404: {
+            type: "object",
+            properties: {
+              message: { type: "string" }
+            },
+            required: ["message"]
+          }
+        }
+      }
+    },
+    async (request, reply) => {
+      const body = request.body as {
+        walletId: number;
+        asset: "sol" | "token";
+        amount: number;
+      };
+
+      if (!Number.isFinite(body.amount) || body.amount <= 0) {
+        return reply.code(400).send({ message: "Amount must be greater than 0" });
+      }
+
+      const adminWallet = await app.prisma.adminWallet.findFirst({
+        orderBy: { id: "asc" }
+      });
+      if (!adminWallet) {
+        return reply.code(400).send({ message: "Admin wallet is not created" });
+      }
+
+      const targetWallet = await app.prisma.wallet.findUnique({
+        where: { id: body.walletId },
+        select: { id: true, pubkey: true }
+      });
+      if (!targetWallet) {
+        return reply.code(404).send({ message: "Target wallet not found" });
+      }
+
+      if (targetWallet.pubkey === adminWallet.pubkey) {
+        return reply.code(400).send({ message: "Target wallet must be different from admin wallet" });
+      }
+
+      const adminSecretKeyBase64 = decryptPrivateKey(adminWallet.encryptedPrivatekey);
+
+      try {
+        if (body.asset === "sol") {
+          const amountSol = body.amount;
+          const result = await withTimeout(
+            transferSol({
+              rpcUrl: env.SOLANA_RPC_URL,
+              fromSecretKeyBase64: adminSecretKeyBase64,
+              toPubkey: targetWallet.pubkey,
+              amountSol
+            }),
+            env.SOLANA_TX_TIMEOUT
+          );
+
+          return {
+            success: true,
+            message: `SOL transfer success (${amountSol} SOL)`,
+            signature: result.signature,
+            errorCode: null
+          };
+        }
+
+        const token = await app.prisma.token.findFirst({
+          orderBy: { createdAt: "asc" },
+          select: { pubkey: true, symbol: true, decimal: true }
+        });
+        if (!token) {
+          return reply.code(400).send({ message: "Token is not configured in settings" });
+        }
+
+        const amountRaw = toRawAmountString(body.amount, token.decimal);
+        if (!amountRaw || amountRaw === "0") {
+          return reply.code(400).send({ message: "Invalid token amount for current decimal" });
+        }
+
+        const result = await withTimeout(
+          transferSplToken({
+            rpcUrl: env.SOLANA_RPC_URL,
+            fromSecretKeyBase64: adminSecretKeyBase64,
+            toPubkey: targetWallet.pubkey,
+            mintPubkey: token.pubkey,
+            amountRaw,
+            decimals: token.decimal
+          }),
+          env.SOLANA_TX_TIMEOUT
+        );
+
+        return {
+          success: true,
+          message: `Token transfer success (${token.symbol}: ${body.amount})`,
+          signature: result.signature,
+          errorCode: null
+        };
+      } catch (error) {
+        const errorCode = error instanceof SdkTransferError ? error.code : "RPC_ERROR";
+        const message =
+          error instanceof Error && error.message.length > 0
+            ? error.message
+            : "Transfer failed";
+
+        return {
+          success: false,
+          message,
+          signature: null,
+          errorCode
+        };
+      }
+    }
+  );
+
   app.get(
     "/tokens",
     {

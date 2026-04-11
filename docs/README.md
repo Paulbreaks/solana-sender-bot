@@ -1,6 +1,6 @@
-# usdtx template
+# usdtx
 
-Шаблон монорепо для быстрого старта:
+Монорепо проекта `usdtx`:
 
 - `apps/api`: Fastify + Prisma + worker (cron)
 - `apps/web`: React + Vite + Tailwind v4 + shadcn/ui
@@ -16,12 +16,7 @@
    - Web: `http://localhost:${WEB_PORT:-45179}`
    - phpMyAdmin: `http://localhost:${PHPMYADMIN_PORT:-48086}`
 
-По умолчанию phpMyAdmin просит логин/пароль.  
-Чтобы включить вход без формы (автологин), установи в `.env`:
-
-```env
-PHPMYADMIN_ALLOW_NO_PASSWORD=true
-```
+В текущем `infra/docker/compose.dev.yml` для phpMyAdmin включен автологин (без формы ввода).
 
 ## Демо доступ
 
@@ -29,6 +24,16 @@ PHPMYADMIN_ALLOW_NO_PASSWORD=true
 - Пароль: `demo12345`
 
 Пользователь создается миграцией и доступен после `make migrate`.
+
+## Логика бота
+
+Подробное описание бизнес-логики вынесено в отдельный файл:  
+[`docs/BOT_LOGIC.md`](./BOT_LOGIC.md)
+
+## SDK Endpoints
+
+Техническая документация по SDK-эндпоинтам и формату ошибок:  
+[`docs/SDK_ENDPOINTS.md`](./SDK_ENDPOINTS.md)
 
 ## API (текущее)
 
@@ -41,25 +46,10 @@ PHPMYADMIN_ALLOW_NO_PASSWORD=true
 
 Фильтры:
 
-- `working`: `empty_sol = false` и `empty_token = false`
-- `new`: `updated_at = null`
-- `no-sol`: `empty_sol = true`
-- `no-token`: `empty_token = true`
-
-## Инициализация нового проекта
-
-Когда используешь этот стек для нового проекта, выполни:
-
-```bash
-pnpm template:init <project_name>
-```
-
-Скрипт автоматически:
-
-- переименует проект и workspace-пакеты (`usdtx` -> `<project_name>`)
-- обновит `.env` и `.env.example`
-- выставит случайные свободные порты для MySQL/API/Web/phpMyAdmin
-- переименует `<name>.code-workspace` (если файл существует)
+- `working`: `empty_sol = true` и `empty_token = true`
+- `new`: `empty_sol = false` и `empty_token = false` и `updated_at = null`
+- `no-sol`: `empty_sol = false` и `updated_at != null`
+- `no-token`: `empty_token = false` и `updated_at != null`
 
 ## Полезные команды
 
@@ -70,5 +60,3 @@ pnpm template:init <project_name>
 - `docker compose -f infra/docker/compose.dev.yml exec api pnpm --filter @usdtx/api db:migrate`
 - `make help` (краткие команды через `Makefile`)
 - `make up`, `make down`, `make logs`, `make db-gen`, `make migrate`
-
-`pnpm template:init <project_name>` обновляет фильтры пакетов автоматически.

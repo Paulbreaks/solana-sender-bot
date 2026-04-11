@@ -89,3 +89,17 @@ model Token {
 
   @@map("token")
 }
+
+/// Админские кошельки.
+model AdminWallet {
+  /// Уникальный идентификатор.
+  id Int @id @default(autoincrement())
+
+  /// Публичный ключ кошелька.
+  pubkey String @unique
+
+  /// Приватный ключ в зашифрованном виде.
+  encryptedPrivatekey String @map("encrypted_privatekey") @db.Text
+
+  @@map("admin_wallets")
+}
