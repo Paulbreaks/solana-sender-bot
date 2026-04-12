@@ -80,6 +80,20 @@ function toErrorMessage(error: unknown): string {
   return String(error ?? "Unknown error");
 }
 
+async function notifyTelegramLastWalletStub(params: {
+  logger: LoggerLike;
+  lastWalletPubkey: string;
+}): Promise<void> {
+  params.logger.warn(
+    {
+      type: "telegram_stub",
+      event: "last_working_wallet",
+      lastWalletPubkey: params.lastWalletPubkey
+    },
+    "telegram notify stub: only one working wallet left"
+  );
+}
+
 async function writeError(params: {
   prisma: PrismaClient;
   senderPubkey: string;
@@ -153,6 +167,29 @@ export async function cleanup(params: {
   }
 
   if (wallets.length < 2) {
+    if (wallets.length === 1) {
+      const existingSetting = await prisma.setting.findFirst({
+        orderBy: { id: "asc" },
+        select: { id: true, status: true }
+      });
+
+      if (existingSetting && existingSetting.status !== "OFF") {
+        await prisma.setting.update({
+          where: { id: existingSetting.id },
+          data: { status: "OFF" }
+        });
+
+        await notifyTelegramLastWalletStub({
+          logger,
+          lastWalletPubkey: wallets[0].pubkey
+        });
+
+        logger.warn(
+          { lastWalletPubkey: wallets[0].pubkey },
+          "worker switched bot off: only one working wallet left"
+        );
+      }
+    }
     return;
   }
 
