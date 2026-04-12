@@ -2952,7 +2952,7 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
             element={
               <WalletsPage
                 title="Нет Токена"
-                subtitle="Кошельки на которых кончился токен."
+                subtitle="Кошельки на которых нет токена."
                 filter="no-token"
                 compactView
                 alignCenter
