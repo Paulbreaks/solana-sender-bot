@@ -86,6 +86,7 @@ async function mapTransferError(
   const hasInsufficientSolSignal =
     all.includes("insufficient lamports") ||
     all.includes("transfer: insufficient lamports") ||
+    all.includes("insufficient funds for rent") ||
     all.includes("attempt to debit an account but found no record of a prior credit") ||
     all.includes("insufficient funds");
 
@@ -96,6 +97,14 @@ async function mapTransferError(
   }
 
   if (operation === "token") {
+    if (all.includes("insufficient funds for rent")) {
+      return new SdkTransferError("INSUFFICIENT_SOL_BALANCE", "Insufficient SOL balance");
+    }
+
+    if (all.includes("insufficient lamports")) {
+      return new SdkTransferError("INSUFFICIENT_SOL_BALANCE", "Insufficient SOL balance");
+    }
+
     if (hasInsufficientSolSignal && all.includes("program 11111111111111111111111111111111")) {
       return new SdkTransferError("INSUFFICIENT_SOL_BALANCE", "Insufficient SOL balance");
     }

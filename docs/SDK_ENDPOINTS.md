@@ -30,6 +30,41 @@ Note: `INSUFFICIENT_SOL_BALANCE` can also happen during token transfer when rece
 
 These values are produced by `@usdtx/sol-sdk` (`SdkTransferError`) and can be used directly in bot logic.
 
+## Error mapping scenarios (reference)
+
+This section is intentionally detailed to reuse the same rules in other projects.
+
+### `INSUFFICIENT_SOL_BALANCE`
+
+Mapped when SDK detects one of typical SOL/rent shortage patterns:
+
+- `insufficient lamports`
+- `transfer: insufficient lamports`
+- `insufficient funds for rent`
+- `attempt to debit an account but found no record of a prior credit`
+- `insufficient funds` (context-dependent SOL failure)
+
+Important:
+
+- This code can happen during token transfer too (not only SOL transfer), for example when ATA creation requires rent.
+
+### `INSUFFICIENT_TOKEN_BALANCE`
+
+Mapped when SDK detects token-program insufficient funds patterns, for example:
+
+- `Instruction: TransferChecked` + `insufficient funds`
+- token program (`Tokenkeg...`) insufficient funds logs
+
+### `RPC_ERROR`
+
+Fallback for all other cases that are not recognized by the mapping rules.
+
+Usage recommendation for bots:
+
+1. Treat `INSUFFICIENT_SOL_BALANCE` as sender SOL depletion case.
+2. Treat `INSUFFICIENT_TOKEN_BALANCE` as sender token depletion case (optionally retry with min amount).
+3. Treat `RPC_ERROR` as unknown/transient and keep wallet flags unchanged unless you have extra heuristics.
+
 ## API endpoints used in SDK flows
 
 ### GET `/api/settings/admin-wallet/:id/balance`
