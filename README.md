@@ -39,6 +39,7 @@ the browser.
 ## Documentation
 
 - [Bot behavior](./docs/BOT_LOGIC.md)
+- [Usage guide](./docs/USAGE.md)
 - [Worker scheduling](./docs/CRON.md)
 - [API and transfer responses](./docs/SDK_ENDPOINTS.md)
 - [WebSocket endpoints](./docs/WS.md)
