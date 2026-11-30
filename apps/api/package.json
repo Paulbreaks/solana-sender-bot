@@ -1,0 +1,39 @@
+{
+  "name": "@usdtx/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "worker:dev": "tsx watch src/worker/index.ts",
+    "worker:start": "tsx src/worker/index.ts",
+    "admin:bootstrap": "tsx src/scripts/bootstrap-admin.ts",
+    "test": "tsx --test src/**/*.test.ts",
+    "db:migrate": "prisma migrate dev --name init --schema src/db/prisma/schema.prisma",
+    "db:deploy": "prisma migrate deploy --schema src/db/prisma/schema.prisma",
+    "db:gen": "prisma generate --schema src/db/prisma/schema.prisma"
+  },
+  "dependencies": {
+    "@fastify/cors": "^11.2.0",
+    "@fastify/cookie": "^11.0.2",
+    "@fastify/jwt": "^9.1.0",
+    "@fastify/swagger": "9.7.0",
+    "@fastify/swagger-ui": "5.2.5",
+    "@fastify/websocket": "11.2.0",
+    "@prisma/client": "^6.19.0",
+    "@usdtx/sol-sdk": "workspace:^",
+    "bcryptjs": "^2.4.3",
+    "cron": "4.3.3",
+    "fastify": "^5.7.4",
+    "fastify-plugin": "^5.1.0",
+    "fernet": "^0.3.3"
+  },
+  "devDependencies": {
+    "@types/fernet": "^0.4.3",
+    "@types/bcryptjs": "^2.4.6",
+    "@types/node": "^20.14.10",
+    "prisma": "^6.19.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.5.4"
+  }
+}

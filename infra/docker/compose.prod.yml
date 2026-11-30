@@ -1,0 +1,115 @@
+name: ${PROJECT_NAME:-usdtx}
+
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    env_file:
+      - ../../.env
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./mysql/init.sql:/docker-entrypoint-initdb.d/10-init.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-usdtx_root}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  api:
+    build:
+      context: ../..
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${API_PORT:-38127}:${PORT:-38127}"
+    env_file:
+      - ../../.env
+    environment:
+      CI: "true"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    working_dir: /app
+    command: >
+      sh -c "./scripts/ensure-deps.sh
+      && pnpm --filter @${PROJECT_NAME:-usdtx}/api db:gen
+      && pnpm --filter @${PROJECT_NAME:-usdtx}/api db:deploy
+      && pnpm --filter @${PROJECT_NAME:-usdtx}/api start"
+    volumes:
+      - ../..:/app
+      - root_node_modules:/app/node_modules
+      - pnpm_store:/root/.pnpm-store
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:' + (process.env.PORT || '38127') + '/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - ../../.env
+    environment:
+      CI: "true"
+    depends_on:
+      api:
+        condition: service_healthy
+    working_dir: /app
+    command: >
+      sh -c "./scripts/ensure-deps.sh
+      && pnpm --filter @${PROJECT_NAME:-usdtx}/api worker:start"
+    volumes:
+      - ../..:/app
+      - root_node_modules:/app/node_modules
+      - pnpm_store:/root/.pnpm-store
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  web:
+    build:
+      context: ../..
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-45179}:${WEB_PORT:-45179}"
+    env_file:
+      - ../../.env
+    environment:
+      CI: "true"
+    depends_on:
+      - api
+    working_dir: /app
+    command: >
+      sh -c "./scripts/ensure-deps.sh
+      && pnpm --filter @${PROJECT_NAME:-usdtx}/web build
+      && pnpm --filter @${PROJECT_NAME:-usdtx}/web preview --host 0.0.0.0 --port ${WEB_PORT:-45179}"
+    volumes:
+      - ../..:/app
+      - root_node_modules:/app/node_modules
+      - pnpm_store:/root/.pnpm-store
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  mysql_data:
+  root_node_modules:
+  pnpm_store:

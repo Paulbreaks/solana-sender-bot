@@ -1,0 +1,29 @@
+{
+  "name": "usdtx",
+  "dockerComposeFile": ["../infra/docker/compose.dev.yml"],
+  "service": "api",
+  "workspaceFolder": "/app",
+  "mounts": [
+    "source=${localEnv:HOME},target=/host,type=bind,consistency=cached",
+    "source=${localEnv:SSH_AUTH_SOCK},target=/ssh-agent,type=bind"
+  ],
+  "overrideCommand": false,
+  "forwardPorts": [3127, 5179, 8086, 33306],
+  "remoteEnv": {
+    "SSH_AUTH_SOCK": "/ssh-agent",
+    "PATH": "/home/dev/.local/bin:${containerEnv:PATH}"
+  },
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "prisma.pinToPrisma6": true,
+        "prisma.hidePrisma6Prompts": true
+      },
+      "extensions": [
+        "dbaeumer.vscode-eslint",
+        "esbenp.prettier-vscode",
+        "Prisma.prisma"
+      ]
+    }
+  }
+}

@@ -1,0 +1,153 @@
+datasource db {
+  provider          = "mysql"
+  url               = env("DATABASE_URL")
+  shadowDatabaseUrl = env("SHADOW_DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum SettingStatus {
+  ON @map("on")
+  OFF @map("off")
+}
+
+enum UserRole {
+  ADMIN
+  VIEWER
+}
+
+/// Пользователи приложения.
+model User {
+  /// Уникальный идентификатор пользователя.
+  id Int @id @default(autoincrement())
+
+  /// Email для входа. Должен быть уникальным.
+  email String @unique
+
+  /// Пароль пользователя (рекомендуется хранить в виде хэша).
+  password String
+
+  /// Роль определяет доступ к изменению настроек и операциям с кошельками.
+  role UserRole @default(VIEWER)
+
+  @@map("users")
+}
+
+/// Кошельки Solana.
+model Wallet {
+  /// Уникальный идентификатор кошелька.
+  id Int @id @default(autoincrement())
+
+  /// Публичный ключ Solana-кошелька.
+  pubkey String @unique
+
+  /// Приватный ключ в зашифрованном виде (Fernet).
+  encryptedPrivatekey String @map("encrypted_privatekey") @db.Text
+
+  /// Признак, что кошелек пустой по SOL.
+  emptySol Boolean @default(true) @map("empty_sol")
+
+  /// Признак, что кошелек пустой по токенам.
+  emptyToken Boolean @default(true) @map("empty_token")
+
+  /// Дата и время создания записи.
+  createdAt DateTime @default(now()) @map("created_at")
+
+  /// Дата и время последнего обновления записи.
+  updatedAt DateTime? @map("updated_at")
+
+  @@map("wallets")
+}
+
+/// Настройки бота.
+model Setting {
+  /// Уникальный идентификатор настройки.
+  id Int @id @default(autoincrement())
+
+  /// Статус бота: on/off.
+  status SettingStatus
+
+  /// Интервал в секундах.
+  timeSec Int @map("time_sec")
+
+  /// Минимальная сумма.
+  minAmount Int @map("min_amount")
+
+  /// Максимальная сумма.
+  maxAmount Int @map("max_amount")
+
+  @@map("settings")
+}
+
+/// Токены для работы с кошельками.
+model Token {
+  /// Адрес mint токена.
+  pubkey String @id
+
+  /// Символ токена.
+  symbol String
+
+  /// Количество знаков после запятой.
+  decimal Int
+
+  /// Дата и время создания записи.
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("token")
+}
+
+/// Админские кошельки.
+model AdminWallet {
+  /// Уникальный идентификатор.
+  id Int @id @default(autoincrement())
+
+  /// Публичный ключ кошелька.
+  pubkey String @unique
+
+  /// Приватный ключ в зашифрованном виде.
+  encryptedPrivatekey String @map("encrypted_privatekey") @db.Text
+
+  @@map("admin_wallets")
+}
+
+/// Лог переводов.
+model Log {
+  /// Уникальный идентификатор.
+  id Int @id @default(autoincrement())
+
+  /// Сумма перевода с точностью до 2 знаков.
+  amount Decimal @db.Decimal(18, 2)
+
+  /// TxID транзакции.
+  txid String
+
+  /// Дата и время создания записи.
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("logs")
+}
+
+/// Ошибки транзакций.
+model ErrorLog {
+  /// Уникальный идентификатор.
+  id Int @id @default(autoincrement())
+
+  /// Публичный ключ отправителя.
+  senderPubkey String @map("sender_pubkey")
+
+  /// Публичный ключ получателя.
+  receiverPubkey String @map("receiver_pubkey")
+
+  /// Текст ошибки.
+  text String @db.Text
+
+  /// Сумма операции.
+  amount Decimal @db.Decimal(36, 18)
+
+  /// Дата и время создания записи.
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("errors")
+}

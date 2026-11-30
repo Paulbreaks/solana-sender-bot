@@ -1,0 +1,39 @@
+{
+  "name": "usdtx",
+  "private": true,
+  "packageManager": "pnpm@9.12.3",
+  "scripts": {
+    "dev": "turbo run dev --parallel",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "format": "turbo run format",
+    "template:init": "bash ./scripts/init-template.sh"
+  },
+  "devDependencies": {
+    "turbo": "^2.4.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "effect": "3.22.1",
+      "react-router": "7.18.3",
+      "ws": "8.21.0",
+      "fast-jwt@<=6.1.0": ">=6.2.0",
+      "fast-jwt@>=0.0.1 <6.2.0": ">=6.2.0",
+      "fast-jwt@>=5.0.0 <=6.2.0": ">=6.2.1",
+      "fast-jwt@<6.2.1": ">=6.2.1",
+      "fast-jwt@<=6.2.3": ">=6.2.4",
+      "uuid@<11.1.1": ">=11.1.1",
+      "@fastify/static@<=10.1.1": ">=10.1.2",
+      "@fastify/static@<=10.1.0": ">=10.1.1",
+      "deepmerge-ts@<8.0.0": ">=8.0.0",
+      "stream-json@<=3.4.0": ">=3.5.0",
+      "stream-json@<=3.5.0": ">=3.6.0",
+      "stream-json@<3.6.0": ">=3.6.0",
+      "fast-jwt@<=6.3.3": ">=6.3.4",
+      "fast-jwt@<=6.3.0": ">=6.3.1",
+      "fast-jwt@<=6.2.4": ">=6.3.0",
+      "glob@>=9.0.0 <=14.0.1": ">=14.0.2",
+      "minimatch@>=7.0.0 <11.0.1": ">=11.0.1"
+    }
+  }
+}
