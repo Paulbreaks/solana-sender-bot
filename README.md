@@ -30,6 +30,12 @@ demand, liquidity, or adoption.
 The worker starts disabled. Verify the configured RPC cluster, token mint,
 wallet balances, and access controls before enabling it.
 
+## Interface language
+
+The UI opens in English by default. Use the `EN` / `RU` selector on the sign-in
+screen or in the application header to switch language; the choice is stored in
+the browser.
+
 ## Documentation
 
 - [Bot behavior](./docs/BOT_LOGIC.md)

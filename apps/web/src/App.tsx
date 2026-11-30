@@ -24,6 +24,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { LanguageProvider, useLanguage } from "@/lib/i18n";
 
 type User = {
   id: number;
@@ -151,6 +152,28 @@ function buildPageItems(current: number, total: number): Array<number | "dots"> 
   }
 
   return result;
+}
+
+function LanguageSelector() {
+  const { locale, setLocale } = useLanguage();
+  return (
+    <div className="flex items-center gap-1" aria-label="Language">
+      <Button
+        size="sm"
+        variant={locale === "en" ? "default" : "outline"}
+        onClick={() => setLocale("en")}
+      >
+        EN
+      </Button>
+      <Button
+        size="sm"
+        variant={locale === "ru" ? "default" : "outline"}
+        onClick={() => setLocale("ru")}
+      >
+        RU
+      </Button>
+    </div>
+  );
 }
 
 function WalletsPage({
@@ -3005,6 +3028,9 @@ function LoginPage({ onSuccess }: { onSuccess: (user: User) => void }) {
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-gradient-to-b from-background to-muted/30 p-4">
+      <div className="absolute right-4 top-4">
+        <LanguageSelector />
+      </div>
       <Card className="w-full max-w-md shadow-lg">
         <CardHeader>
           <CardTitle>Вход в usdtx</CardTitle>
@@ -3130,6 +3156,7 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
       <header className="border-b bg-background/90 backdrop-blur">
         <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center gap-2 px-4 py-3">
           <span className="mr-2 text-lg font-semibold tracking-tight">usdtx</span>
+          <LanguageSelector />
           <nav className="flex flex-wrap items-center gap-1">
             {navItems.map((item) => (
               <NavLink
@@ -3265,7 +3292,7 @@ function AppShell({ user, onLogout }: { user: User; onLogout: () => void }) {
   );
 }
 
-export default function App() {
+function AppContent() {
   const [user, setUser] = useState<User | null>(null);
 
   useEffect(() => {
@@ -3298,5 +3325,13 @@ export default function App() {
     <BrowserRouter>
       {user ? <AppShell user={user} onLogout={logout} /> : <LoginPage onSuccess={login} />}
     </BrowserRouter>
+  );
+}
+
+export default function App() {
+  return (
+    <LanguageProvider>
+      <AppContent />
+    </LanguageProvider>
   );
 }

@@ -21,7 +21,7 @@ let activeSettings: WorkerSettings = { status: "OFF", timeSec: DEFAULT_TIME_SEC 
 type LockResult = { acquired: number | bigint | null };
 
 async function runWithWorkerLock(task: (tx: Prisma.TransactionClient) => Promise<void>) {
-  await prisma.$transaction(async (tx) => {
+  await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
     const result = await tx.$queryRaw<LockResult[]>`
       SELECT GET_LOCK('usdtx_worker_tick', 0) AS acquired
     `;
